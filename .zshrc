@@ -133,3 +133,4 @@ if [[ -o interactive && -z ${ZSH_EXECUTION_STRING:-} && -z $TMUX ]] && command -
   fastfetch
 fi
 alias exegol-mcp='sudo -E /home/matisu/.local/bin/exegol-mcp'
+export LIBVIRT_DEFAULT_URI="qemu:///system"

@@ -24,6 +24,7 @@ function M.setup()
     vim.api.nvim_set_hl(0, group, opts)
   end
 
+  -- telescope.nvim
   hi('TelescopeNormal',         { fg = '#ffffff',          bg = '#000000' })
   hi('TelescopeBorder',         { fg = '#726983',             bg = '#000000' })
   hi('TelescopePromptNormal',   { fg = '#ffffff',          bg = '#000000' })
@@ -36,6 +37,16 @@ function M.setup()
   hi('TelescopeSelection',      { fg = '#ffffff',          bg = '#070707' })
   hi('TelescopeSelectionCaret', { fg = '#3584e4',             bg = '#070707' })
   hi('TelescopeMatching',       { fg = '#3584e4',             bold = true })
+
+  -- mini.pick
+  hi('MiniPickNormal',         { fg = '#ffffff',          bg = '#000000' })
+  hi('MiniPickBorder',         { fg = '#726983',             bg = '#000000' })
+  hi('MiniPickPrompt',   { fg = '#ffffff',          bg = '#000000' })
+  hi('MiniPickPromptPrefix',   { fg = '#3584e4',             bg = '#000000' })
+  hi('MiniPickBorderText',    { fg = '#000000',             bg = '#3584e4' })
+  hi('MiniPickMatchCurrent',      { fg = '#ffffff',          bg = '#070707' })
+  hi('MiniPickPromptCaret', { fg = '#3584e4',             bg = '#070707' })
+  hi('MiniPickMatchRanges',       { fg = '#3584e4',             bold = true })
 end
 
 -- Register a signal handler for SIGUSR1 (matugen updates).
