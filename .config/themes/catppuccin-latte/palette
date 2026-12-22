@@ -1,0 +1,8 @@
+# Palette — Catppuccin Latte (clair, pour la journée), d'après catppuccin/kitty.
+NOM="Catppuccin Latte"; MODE=light
+FOND=""
+bg="#eff1f5"; fg="#4c4f69"; accent="#8839ef"; accent2="#1e66f5"
+muted="#9ca0b0"; surface="#ccd0da"; urgent="#d20f39"; warn="#df8e1d"; ok="#40a02b"
+sel_bg="#dc8a78"; sel_fg="#eff1f5"; cursor="#dc8a78"
+c0="#5c5f77"; c1="#d20f39"; c2="#40a02b"; c3="#df8e1d"; c4="#1e66f5"; c5="#ea76cb"; c6="#179299"; c7="#acb0be"
+c8="#6c6f85"; c9="#d20f39"; c10="#40a02b"; c11="#df8e1d"; c12="#1e66f5"; c13="#ea76cb"; c14="#179299"; c15="#bcc0cc"

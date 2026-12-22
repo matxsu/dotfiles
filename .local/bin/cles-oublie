@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# cles-oublie — « bouton panique » : vide les agents de clés de la session.
+#   - ssh-agent oublie toutes les clés chargées       (ssh-add -D)
+#   - gpg-agent oublie les phrases de passe en cache  (gpgconf --reload gpg-agent)
+#   - les connexions SSH multiplexées sont fermées    (ssh -O exit sur ~/.ssh/cm/*)
+# Rien n'est supprimé sur disque : les clés restent dans ~/.ssh et ~/.gnupg,
+# il faudra simplement retaper les phrases de passe.
+#
+# Usage : cles-oublie [-q]     (-q : silencieux, pour hypridle avant la veille)
+#
+# Idée d'intégration (non appliquée) dans ~/.config/hypr/hypridle.conf :
+#   before_sleep_cmd = $HOME/.local/bin/cles-oublie -q; loginctl lock-session
+
+set -u
+silence=0
+[[ ${1:-} == -q ]] && silence=1
+dire() { ((silence)) || printf '%s\n' "$*"; }
+
+if [[ -n ${SSH_AUTH_SOCK:-} ]] && ssh-add -D >/dev/null 2>&1; then
+	dire "ssh-agent : clés oubliées."
+else
+	dire "ssh-agent : aucun agent joignable (rien à faire)."
+fi
+
+if command -v gpgconf >/dev/null && gpgconf --reload gpg-agent 2>/dev/null; then
+	dire "gpg-agent : cache des phrases de passe vidé."
+fi
+
+n=0
+for s in "$HOME"/.ssh/cm/*; do
+	[[ -S $s ]] || continue
+	ssh -o ControlPath="$s" -O exit cles-oublie >/dev/null 2>&1 && n=$((n + 1))
+done
+dire "SSH : $n connexion(s) multiplexée(s) fermée(s)."
+exit 0

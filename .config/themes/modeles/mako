@@ -1,0 +1,40 @@
+# mako — notifications. Généré par `theme` (thème : {{NOM}}).
+# NE PAS éditer ~/.config/mako/config : modifier ce modèle
+# (~/.config/themes/modeles/mako) puis relancer `theme` pour l'appliquer.
+
+font=JetBrainsMono Nerd Font 10
+background-color={{bg}}e6
+text-color={{fg}}
+border-color={{accent}}
+progress-color=over {{accent}}
+border-size=2
+border-radius=0
+padding=12
+margin=14
+width=380
+max-icon-size=32
+anchor=top-right
+layer=overlay
+max-visible=5
+default-timeout=6000
+group-by=app-name
+format=<b>%s</b>\n%b
+
+[urgency=low]
+border-color={{muted}}
+
+[urgency=critical]
+border-color={{urgent}}
+default-timeout=0
+
+# Ne pas déranger (bascule dnd) : tout est masqué, sauf les retours des
+# interrupteurs du bureau (app-name « bureau ») pour savoir où on en est.
+[mode=do-not-disturb]
+invisible=1
+
+[mode=do-not-disturb app-name=bureau]
+invisible=0
+
+# Les fins de minuteur passent aussi (on ne veut pas rater un minuteur).
+[mode=do-not-disturb app-name=minuteur]
+invisible=0

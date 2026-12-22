@@ -1,0 +1,105 @@
+// bureau.kdl — bureau « à la Omarchy, sans Omarchy » : remplace Noctalia par des
+// outils séparés (mako, swayosd, hypridle, waybar, awww, fuzzel + scripts maison).
+// Créé le 01/12/2026.
+//
+// Activation : `include optional=true "./bureau.kdl"` EN FIN de config.kdl. Les
+// raccourcis ci-dessous reprennent les mêmes touches que Noctalia et les
+// remplacent (un include remplace les raccourcis définis plus haut).
+// Retour à Noctalia : retirer cet include, réactiver `noctalia --daemon` et les
+// deux lignes Alt+Tab dans config.kdl.
+//
+// Scripts en chemin absolu : ~/.local/bin n'est pas dans le PATH de la session niri.
+
+spawn-at-startup "mako"
+spawn-at-startup "swayosd-server"
+spawn-at-startup "hypridle"
+spawn-at-startup "waybar"
+spawn-at-startup "/home/matisu/.local/bin/fond" "restore"
+
+// Outils en terminal (audio, bluetooth, wifi, btop) en fenêtre flottante.
+window-rule {
+    match app-id="^tui-float$"
+    open-floating true
+    default-column-width { fixed 960; }
+    default-window-height { fixed 620; }
+}
+
+// Minuteurs (script `minuteur`) : petite fenêtre flottante en haut à droite.
+window-rule {
+    match app-id="^minuteur$"
+    open-floating true
+    default-column-width { fixed 620; }
+    default-window-height { fixed 300; }
+    default-floating-position x=24 y=48 relative-to="top-right"
+}
+
+// Fond d'écran fixe, visible sur les espaces de travail ET dans la vue d'ensemble :
+// il est placé dans l'arrière-plan (backdrop), donc le fond des espaces de travail
+// doit être transparent, sinon il le recouvre (c'était la cause du fond noir).
+layer-rule {
+    match namespace="^awww-daemon"
+    place-within-backdrop true
+}
+layer-rule {
+    match namespace="^mpvpaper"
+    place-within-backdrop true
+}
+layout {
+    background-color "transparent"
+}
+
+binds {
+    // Lanceur et menus (fuzzel)
+    Mod+Space hotkey-overlay-title="Lanceur" { spawn "fuzzel"; }
+    Mod+S hotkey-overlay-title="Menu du bureau" { spawn "/home/matisu/.local/bin/menu"; }
+    Mod+Comma hotkey-overlay-title="Configuration" { spawn "/home/matisu/.local/bin/menu" "config"; }
+    Mod+Escape hotkey-overlay-title="Session" { spawn "/home/matisu/.local/bin/menu" "session"; }
+    Mod+Ctrl+V hotkey-overlay-title="Presse-papier" { spawn "/home/matisu/.local/bin/menu" "presse-papier"; }
+
+    // Son et luminosité, avec affichage à l'écran (swayosd)
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "swayosd-client" "--output-volume" "raise"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "swayosd-client" "--output-volume" "lower"; }
+    XF86AudioMute allow-when-locked=true { spawn "swayosd-client" "--output-volume" "mute-toggle"; }
+    XF86MonBrightnessUp { spawn "swayosd-client" "--brightness" "raise"; }
+    XF86MonBrightnessDown { spawn "swayosd-client" "--brightness" "lower"; }
+    Alt+XF86AudioRaiseVolume { spawn "swayosd-client" "--output-volume" "+1"; }
+    Alt+XF86AudioLowerVolume { spawn "swayosd-client" "--output-volume" "-1"; }
+    Alt+XF86MonBrightnessUp { spawn "swayosd-client" "--brightness" "+1"; }
+    Alt+XF86MonBrightnessDown { spawn "swayosd-client" "--brightness" "-1"; }
+    Shift+XF86MonBrightnessUp { spawn "brightnessctl" "set" "100%"; }
+    Shift+XF86MonBrightnessDown { spawn "brightnessctl" "set" "1%"; }
+
+    // Panneaux système en terminal flottant
+    Mod+Ctrl+A hotkey-overlay-title="Audio : wiremix" { spawn "kitty" "--class" "tui-float" "wiremix"; }
+    // Wifi et Bluetooth : menus fuzzel (scripts wifi, bt) ; nmtui et bluetui restent
+    // accessibles par leur entrée « Avancé ».
+    Mod+Ctrl+B hotkey-overlay-title="Bluetooth (menu)" { spawn "/home/matisu/.local/bin/bt"; }
+    Mod+Ctrl+W hotkey-overlay-title="Wifi (menu)" { spawn "/home/matisu/.local/bin/wifi"; }
+    Mod+Alt+T hotkey-overlay-title="Tailscale (menu)" { spawn "/home/matisu/.local/bin/tailnet"; }
+    Mod+Alt+V hotkey-overlay-title="VPN (menu)" { spawn "/home/matisu/.local/bin/vpn"; }
+    Mod+Ctrl+Return hotkey-overlay-title="SSH rapide (Tailscale)" { spawn "/home/matisu/.local/bin/tailnet" "ssh"; }
+
+    // Capture d'une zone (capture intégrée de niri, comme Print)
+    Mod+Ctrl+C hotkey-overlay-title="Capture : zone" { screenshot; }
+
+    // Notifications (mako)
+    Mod+Backspace { spawn "makoctl" "dismiss"; }
+    Mod+Shift+Comma { spawn "makoctl" "dismiss" "--all"; }
+    Mod+Ctrl+Comma hotkey-overlay-title="Ne pas déranger" { spawn "/home/matisu/.local/bin/bascule" "dnd"; }
+    Mod+Alt+Comma { spawn "makoctl" "invoke"; }
+
+    // Interrupteurs
+    Mod+Alt+I hotkey-overlay-title="Anti-veille" { spawn "/home/matisu/.local/bin/bascule" "anti-veille"; }
+    Mod+Ctrl+N hotkey-overlay-title="Veilleuse" { spawn "/home/matisu/.local/bin/bascule" "veilleuse"; }
+
+    // Fond d'écran (awww)
+    Mod+Shift+W hotkey-overlay-title="Fond d'écran" { spawn "/home/matisu/.local/bin/menu" "fond"; }
+    Mod+Ctrl+Shift+Right { spawn "/home/matisu/.local/bin/fond" "next"; }
+    Mod+Ctrl+Shift+Left { spawn "/home/matisu/.local/bin/fond" "prev"; }
+
+    // Minuteurs (termdown)
+    Mod+Alt+M hotkey-overlay-title="Minuteurs" { spawn "/home/matisu/.local/bin/minuteur" "menu"; }
+
+    // Thèmes (comme Omarchy : Super+Ctrl+Shift+Espace)
+    Mod+Ctrl+Shift+Space hotkey-overlay-title="Thème" { spawn "/home/matisu/.local/bin/theme" "menu"; }
+}

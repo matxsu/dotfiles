@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# fond — fond d'écran : images via awww, vidéos via mpvpaper. Créé le 01/12/2026.
+# Usage : fond [next|prev|random|restore|liste|actuel|<fichier ou nom dans le dossier>]
+#
+#  - next / prev / random ne tournent que sur les images au moins aussi grandes
+#    que l'écran (les petites seraient floues une fois agrandies). Un nom donné
+#    explicitement (ou « Choisir » dans le menu) accepte tout, vidéos comprises.
+#  - Vidéo (.mp4 .webm .mkv .mov) : mpvpaper, sans son, en boucle, en pause quand
+#    elle est cachée. Sur batterie, `restore` remet la dernière image à la place.
+#  - ~/.local/state/fond/image pointe toujours vers la dernière image fixe :
+#    hyprlock l'utilise comme fond de l'écran de verrouillage.
+# Dossier : ~/Pictures/Wallpapers (ou $FOND_DIR).
+
+set -uo pipefail
+DIR="${FOND_DIR:-$HOME/Pictures/Wallpapers}"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/fond"
+COURANT="$STATE/courant"
+IMAGE="$STATE/image"
+mkdir -p "$STATE"
+
+est_video() { [[ ${1,,} =~ \.(mp4|webm|mkv|mov)$ ]]; }
+est_image() { [[ ${1,,} =~ \.(jpg|jpeg|png|webp|gif)$ ]]; }
+
+# Taille logique du plus grand écran (repli : 1920 1080).
+read -r EW EH < <(niri msg --json outputs 2>/dev/null \
+  | jq -r '[.[] | .logical // empty | [.width, .height]] | max_by(.[0] * .[1]) // [1920, 1080] | "\(.[0]) \(.[1])"' 2>/dev/null \
+  || echo "1920 1080")
+EW=${EW:-1920}; EH=${EH:-1080}
+
+# Largeur x hauteur d'une image, d'après `file`.
+dimensions() { file -b "$1" | grep -oE '[0-9]+ ?x ?[0-9]+' | tail -1 | tr -d ' '; }
+
+TOUS=(); ROTATION=()
+while IFS= read -r f; do
+  TOUS+=("$f")
+  if est_image "$f"; then
+    d=$(dimensions "$f"); w=${d%x*}; h=${d#*x}
+    [[ $w =~ ^[0-9]+$ && $h =~ ^[0-9]+$ ]] && (( w >= EW && h >= EH )) && ROTATION+=("$f")
+  fi
+done < <(find "$DIR" -maxdepth 1 -type f | sort)
+(( ${#TOUS[@]} )) || { echo "fond : rien dans $DIR" >&2; exit 1; }
+(( ${#ROTATION[@]} )) || ROTATION=("${TOUS[@]}")
+N=${#ROTATION[@]}
+
+actuel=$(cat "$COURANT" 2>/dev/null || true)
+
+arreter_video() { pkill -x mpvpaper 2>/dev/null; true; }
+
+# Lance un démon détaché de l'appelant : via niri (comme un raccourci clavier), sinon setsid.
+# Évite qu'il meure avec le terminal ou le service systemd (fond-energie) qui l'a lancé.
+lancer() {
+  if [[ -n ${NIRI_SOCKET:-} ]] && niri msg action spawn -- "$@" >/dev/null 2>&1; then return 0; fi
+  setsid -f "$@" >/dev/null 2>&1
+}
+
+appliquer_image() {
+  arreter_video
+  if ! pgrep -x awww-daemon >/dev/null; then
+    lancer awww-daemon
+    for _ in {1..30}; do awww query >/dev/null 2>&1 && break; sleep 0.1; done
+  fi
+  awww img "$1" --transition-type fade --transition-duration 1 || return 1
+  printf '%s\n' "$1" > "$COURANT"
+  ln -sfn "$1" "$IMAGE"
+}
+
+appliquer_video() {
+  command -v mpvpaper >/dev/null || { echo "fond : mpvpaper n'est pas installé (yay -S mpvpaper)" >&2; return 1; }
+  arreter_video
+  awww kill >/dev/null 2>&1   # libère l'arrière-plan pour la vidéo
+  # ALL = tous les écrans ; -p/-a FULL : pause si cachée ou si une fenêtre est en plein écran.
+  lancer mpvpaper -p -a FULL -o "no-audio loop panscan=1.0" ALL "$1"
+  printf '%s\n' "$1" > "$COURANT"
+}
+
+appliquer() { if est_video "$1"; then appliquer_video "$1"; else appliquer_image "$1"; fi; }
+
+sur_batterie() { [[ $(cat /sys/class/power_supply/AC/online 2>/dev/null) == 0 ]]; }
+
+# Position de l'image actuelle dans la rotation (-1 si absente).
+idx=-1
+for i in "${!ROTATION[@]}"; do [[ ${ROTATION[i]} == "$actuel" ]] && { idx=$i; break; }; done
+
+case "${1:-next}" in
+  next)    appliquer "${ROTATION[$(( (idx + 1) % N ))]}" ;;
+  prev)    (( idx < 0 )) && idx=0
+           appliquer "${ROTATION[$(( (idx - 1 + N) % N ))]}" ;;
+  random)  appliquer "${ROTATION[RANDOM % N]}" ;;
+  restore)
+    if [[ -f $actuel ]] && est_video "$actuel" && sur_batterie && [[ -e $IMAGE ]]; then
+      appliquer_image "$(readlink -f "$IMAGE")"; printf '%s\n' "$actuel" > "$COURANT"   # garde la vidéo pour plus tard
+    elif [[ -f $actuel ]]; then appliquer "$actuel"
+    elif [[ -f $DIR/Hawaii_04.jpg ]]; then appliquer "$DIR/Hawaii_04.jpg"
+    else appliquer "${ROTATION[0]}"; fi ;;
+  liste)   printf '%s\n' "${TOUS[@]##*/}" ;;
+  actuel)  echo "${actuel:-aucun}" ;;
+  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)       f=$1
+           [[ -f $f ]] || f="$DIR/$1"
+           [[ -f $f ]] || { echo "fond : introuvable : $1" >&2; exit 1; }
+           appliquer "$f" ;;
+esac

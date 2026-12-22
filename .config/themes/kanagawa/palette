@@ -1,0 +1,14 @@
+# Palette — Kanagawa, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/kanagawa/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : accent 4.x = couleur du texte (#dcd7ba) : les correspondances fuzzel seraient invisibles ; repris l'accent d'Omarchy 3.8.4 (crystalBlue).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : c0 = lighter_background 4.x (Omarchy 4.x met color0 = fond).
+NOM="Kanagawa"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#1f1f28"; fg="#dcd7ba"; accent="#7e9cd8"; accent2="#957fb8"
+muted="#727169"; surface="#363646"; urgent="#c34043"; warn="#c0a36e"; ok="#76946a"
+sel_bg="#363646"; sel_fg="#dcd7ba"; cursor="#dcd7ba"
+c0="#223249"; c1="#c34043"; c2="#76946a"; c3="#c0a36e"; c4="#7e9cd8"; c5="#957fb8"; c6="#6a9589"; c7="#dcd7ba"
+c8="#727169"; c9="#e82424"; c10="#98bb6c"; c11="#e6c384"; c12="#7fb4ca"; c13="#938aa9"; c14="#7aa89f"; c15="#dcd7ba"

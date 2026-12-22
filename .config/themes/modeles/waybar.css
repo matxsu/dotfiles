@@ -1,0 +1,11 @@
+/* Généré par `theme` (thème : {{NOM}}) — ne pas éditer.
+   Modèle : ~/.config/themes/modeles/waybar.css ; utilisé par ~/.config/waybar/style.css */
+@define-color fond {{bg}};
+@define-color texte {{fg}};
+@define-color accent {{accent}};
+@define-color attenue {{muted}};
+@define-color surface {{surface}};
+@define-color secondaire {{c7}};
+@define-color urgent {{urgent}};
+@define-color alerte {{warn}};
+@define-color succes {{ok}};

@@ -1,0 +1,17 @@
+# ~/.config/systemd/user/fond-energie.service — audit perf du 02/12/2026
+# Fond vidéo sur secteur, image fixe sur batterie (voir ~/.local/bin/fond-energie).
+# Activer   : systemctl --user enable --now fond-energie.service
+# Retour arrière : systemctl --user disable --now fond-energie.service
+
+[Unit]
+Description=Fond d'écran selon l'alimentation (vidéo sur secteur, image sur batterie)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/fond-energie
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

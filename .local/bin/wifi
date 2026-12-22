@@ -1,0 +1,476 @@
+#!/usr/bin/env bash
+# wifi — menu wifi fuzzel (NetworkManager / nmcli). Créé le 02/12/2026.
+# Usage :
+#   wifi              menu principal (Mod+Alt+W, clic sur l'icône réseau de waybar)
+#   wifi reseaux      réseaux à portée (signal, sécurité, canal) puis connexion
+#   wifi connus       réseaux enregistrés : connecter, partager, connexion auto, oublier
+#   wifi partager     QR code du wifi actuel (terminal flottant), à scanner au téléphone
+#   wifi hotspot      point d'accès : démarrer / arrêter (QR code affiché au démarrage)
+#   wifi infos        IP, passerelle, DNS, débit du lien… (Entrée copie la valeur)
+#   wifi bascule      activer / couper le wifi
+#   wifi aide         cette aide
+# Le mot de passe est saisi dans fuzzel (masqué) puis remis à nmcli par un fichier
+# temporaire privé (passwd-file), pas en argument de commande (visible dans ps).
+# Retours par notification mako (app-name « bureau »). Clic droit sur waybar : nmtui.
+
+set -uo pipefail
+MOI=$(readlink -f "$0")
+HOTSPOT="partage-wifi"   # nom du profil NetworkManager du point d'accès
+
+# Icônes Nerd Font (codes Unicode, pour ne pas dépendre de l'éditeur).
+I_WIFI=$'\U000F05A9' I_WIFI_OFF=$'\U000F05AA' I_SCAN=$'\U000F0450' I_CONNUS=$'\U000F0E0B'
+I_QR=$'\U000F0432'   I_AP=$'\U000F0003'       I_INFO=$'\U000F02FD' I_TUI=$'\U000F0493'
+I_SUPPR=$'\U000F01B4' I_AUTO=$'\U000F006A'    I_LIEN=$'\U000F0337' I_COUPE=$'\U000F0338'
+I_MASQUE=$'\U000F0209' I_OUI=$'\U000F012C'    I_NON=$'\U000F0156'  I_WEB=$'\U000F059F'
+I_VITESSE=$'\U000F04C5' I_IP=$'\U000F0A5F'
+# Force du signal (1 à 4 barres), réseau ouvert / protégé.
+SIG_OUVERT=($'\U000F091F' $'\U000F0922' $'\U000F0925' $'\U000F0928')
+SIG_VERROU=($'\U000F0921' $'\U000F0924' $'\U000F0927' $'\U000F092A')
+I_SIG=${SIG_VERROU[3]}
+
+aide() { sed -n '2,14p' "$MOI" | sed 's/^# \{0,1\}//'; }
+
+# Une entrée de menu : « icône  Libellé ».
+ligne() { printf '%s  %s\n' "$1" "$2"; }
+
+# fuzzel en mode menu, hauteur ajustée au nombre d'entrées (12 max).
+# _fuzzel INVITE LARGEUR [options fuzzel…]
+_fuzzel() {
+  local entrees n
+  entrees=$(cat)
+  n=$(grep -c . <<< "$entrees"); (( n > 12 )) && n=12; (( n < 1 )) && n=1
+  fuzzel --dmenu --prompt "$1 ❯ " --lines "$n" --width "$2" "${@:3}" <<< "$entrees" 2>/dev/null
+}
+# Entrées avec icône → renvoie le libellé seul.
+choisir() { _fuzzel "$1" 44 "${@:2}" | sed 's/^[^ ]*  //'; }
+# Listes au texte libre (SSID…) → renvoie l'index (0…) de l'entrée, rien si Échap.
+choisir_index() { _fuzzel "$1" 64 --index --only-match "${@:2}"; }
+# Saisie libre ; secret = saisie masquée.
+demander() { fuzzel --dmenu --prompt-only "$1 ❯ " --placeholder "${2:-}" --width 44 2>/dev/null; }
+secret()   { fuzzel --dmenu --prompt-only "$1 ❯ " --placeholder "${2:-}" --width 44 --password 2>/dev/null; }
+# confirmer QUESTION [DÉTAIL] : vrai si « Oui ».
+confirmer() {
+  local opt=()
+  [[ -n ${2:-} ]] && opt=(--mesg "$2")
+  [[ $({ ligne "$I_OUI" Oui; ligne "$I_NON" Non; } | choisir "$1" "${opt[@]}") == Oui ]]
+}
+
+note() { notify-send -a bureau -t 3500 "$1" "$2"; }
+# Outil en terminal dans une fenêtre flottante (règle app-id « tui-float » dans bureau.kdl).
+tui() { setsid -f kitty --class tui-float "$@" >/dev/null 2>&1; }
+copier() { printf '%s' "$1" | wl-copy && note "Copié" "$1"; }
+attendre() { printf '\n  Entrée pour fermer '; read -r _; }
+
+IFACE=$(nmcli -t -f DEVICE,TYPE device 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}')
+ERREUR=""
+
+wifi_actif() { [[ $(nmcli radio wifi 2>/dev/null) == enabled ]]; }
+# UUID du profil actif sur la carte wifi (vide si non connecté).
+uuid_actif() {
+  nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null \
+    | awk -F: -v d="$IFACE" '$2==d{print $1; exit}'
+}
+ssid_de() { nmcli --escape no -g 802-11-wireless.ssid connection show uuid "$1" 2>/dev/null; }
+mode_de() { nmcli -g 802-11-wireless.mode connection show uuid "$1" 2>/dev/null; }
+
+# Profils wifi enregistrés (hors point d'accès) : PROFIL[ssid]=uuid. Un seul appel à
+# nmcli : il renvoie uuid, ssid, mode puis une ligne vide pour chaque profil.
+declare -A PROFIL=()
+charger_profils() {
+  local u t uuid ssid mode
+  local -a args=()
+  while IFS=: read -r u t; do
+    [[ $t == 802-11-wireless ]] && args+=(uuid "$u")
+  done < <(nmcli -t -f UUID,TYPE connection show 2>/dev/null)
+  (( ${#args[@]} )) || return 0
+  while IFS= read -r uuid; do
+    [[ -z $uuid ]] && continue
+    IFS= read -r ssid; IFS= read -r mode
+    [[ $mode == ap ]] || PROFIL[$ssid]=$uuid
+  done < <(nmcli --escape no -g connection.uuid,802-11-wireless.ssid,802-11-wireless.mode \
+             connection show "${args[@]}" 2>/dev/null)
+}
+
+# Type de clé NetworkManager d'après la colonne SECURITY de nmcli.
+cle_de() {
+  case $1 in
+    ""|--)         echo aucune ;;
+    *802.1X*)      echo entreprise ;;
+    *WPA1*|*WPA2*) echo wpa-psk ;;   # WPA2 seul ou mixte WPA2/WPA3
+    *WPA3*)        echo sae ;;
+    *OWE*)         echo owe ;;
+    *WEP*)         echo wep ;;
+    *)             echo inconnue ;;
+  esac
+}
+
+# activer UUID [MOT_DE_PASSE] : active le profil. Le secret passe par un fichier
+# privé (dossier runtime de l'utilisateur, mode 600) effacé aussitôt après.
+activer() {
+  local f rc
+  if [[ -z ${2:-} ]]; then
+    ERREUR=$(nmcli --wait 45 connection up uuid "$1" 2>&1 >/dev/null); rc=$?
+  else
+    f=$(mktemp -p "${XDG_RUNTIME_DIR:-/tmp}" wifi.XXXXXX) || return 1
+    chmod 600 "$f"
+    printf '802-11-wireless-security.psk:%s\n' "$2" > "$f"
+    ERREUR=$(nmcli --wait 45 connection up uuid "$1" passwd-file "$f" 2>&1 >/dev/null); rc=$?
+    rm -f "$f"
+  fi
+  ERREUR=${ERREUR#Error: }
+  return "$rc"
+}
+
+# creer_profil SSID CLE [masque] : crée le profil sans secret, affiche son UUID.
+creer_profil() {
+  local -a opts=(type wifi con-name "$1" ssid "$1")
+  [[ ${3:-} == masque ]] && opts+=(802-11-wireless.hidden yes)
+  case $2 in
+    wpa-psk|sae|owe) opts+=(wifi-sec.key-mgmt "$2") ;;
+  esac
+  nmcli connection add "${opts[@]}" 2>/dev/null \
+    | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' | head -1
+}
+
+# connecter SSID SECURITE [masque]
+connecter() {
+  local ssid=$1 cle uuid mdp=""
+  cle=$(cle_de "$2")
+  uuid=${PROFIL[$ssid]:-}
+
+  # Réseau déjà connu : on réutilise son profil ; en cas de refus, nouveau mot de passe.
+  if [[ -n $uuid ]]; then
+    note "Wifi" "Connexion à $ssid…"
+    if activer "$uuid"; then note "Wifi" "Connecté à $ssid"; return 0; fi
+    if [[ $cle == aucune || $cle == owe ]]; then note "Wifi : échec" "$ssid : $ERREUR"; return 1; fi
+    mdp=$(secret "Mot de passe de $ssid" "refusé ou changé ? nouveau mot de passe") || return 1
+    [[ -n $mdp ]] || return 1
+    if activer "$uuid" "$mdp"; then note "Wifi" "Connecté à $ssid"; return 0; fi
+    note "Wifi : échec" "$ssid : $ERREUR"; return 1
+  fi
+
+  case $cle in
+    entreprise|wep|inconnue)
+      note "Wifi" "Sécurité « $2 » : à configurer dans nmtui"
+      tui nmtui connect; return 1 ;;
+    aucune|owe) ;;
+    *)
+      mdp=$(secret "Mot de passe de $ssid" "8 caractères minimum") || return 1
+      [[ -n $mdp ]] || return 1 ;;
+  esac
+
+  uuid=$(creer_profil "$ssid" "$cle" "${3:-}")
+  [[ -n $uuid ]] || { note "Wifi : échec" "Impossible de créer le profil de $ssid"; return 1; }
+  note "Wifi" "Connexion à $ssid…"
+  if activer "$uuid" "$mdp"; then
+    # Le secret fourni à l'activation est normalement enregistré par NetworkManager ;
+    # s'il ne l'a pas été, on l'enregistre (dernier recours, passage bref en argument).
+    if [[ -n $mdp && -z $(nmcli -s -g 802-11-wireless-security.psk connection show uuid "$uuid" 2>/dev/null) ]]; then
+      nmcli connection modify uuid "$uuid" wifi-sec.psk "$mdp" >/dev/null 2>&1
+    fi
+    note "Wifi" "Connecté à $ssid"
+    return 0
+  fi
+  nmcli connection delete uuid "$uuid" >/dev/null 2>&1   # pas de profil orphelin
+  note "Wifi : échec" "$ssid : ${ERREUR:-connexion refusée}"
+  return 1
+}
+
+reseau_masque() {
+  local ssid c cle
+  ssid=$(demander "Réseau masqué" "nom exact (SSID)")
+  [[ -n $ssid ]] || return
+  c=$({ ligne "$I_SIG" "WPA2 / WPA3 personnel (mot de passe)"
+        ligne "$I_SIG" "WPA3 seul (SAE)"; ligne "${SIG_OUVERT[3]}" "Ouvert"; } | choisir "Sécurité de $ssid")
+  case $c in
+    "WPA3 seul (SAE)") cle=WPA3 ;;
+    Ouvert)            cle="" ;;
+    "")                return ;;
+    *)                 cle=WPA2 ;;
+  esac
+  connecter "$ssid" "$cle" masque
+}
+
+# reseaux [yes|auto] : réseaux à portée, le plus fort d'abord, un seul par SSID.
+reseaux() {
+  local rescan=${1:-auto} actif signal secu chan ssid i ic etat idx n liste
+  local -a ssids=() secus=() entrees=()
+  local -A vu=()
+  wifi_actif || { note "Wifi" "Le wifi est coupé"; return 1; }
+  charger_profils
+  [[ $rescan == yes ]] && note "Wifi" "Recherche des réseaux…"
+  liste=$(nmcli -t --escape no -f IN-USE,SIGNAL,SECURITY,CHAN,SSID device wifi list \
+            ifname "$IFACE" --rescan "$rescan" 2>/dev/null)
+  # Nouveau scan refusé (un autre vient d'avoir lieu) : on garde les derniers résultats.
+  [[ -z $liste && $rescan == yes ]] && liste=$(nmcli -t --escape no -f IN-USE,SIGNAL,SECURITY,CHAN,SSID \
+            device wifi list ifname "$IFACE" --rescan no 2>/dev/null)
+  # SSID en dernier : il peut contenir « : » (lu en entier par le dernier champ).
+  while IFS=: read -r actif signal secu chan ssid; do
+    [[ -z $ssid || -n ${vu[$ssid]:-} ]] && continue
+    vu[$ssid]=1
+    ssids+=("$ssid"); secus+=("$secu")
+    (( i = signal >= 75 ? 3 : signal >= 50 ? 2 : signal >= 25 ? 1 : 0 ))
+    ic=${SIG_OUVERT[i]}; [[ -n $secu && $secu != -- ]] && ic=${SIG_VERROU[i]}
+    etat=""
+    [[ $actif == '*' ]] && etat="  · connecté"
+    [[ -z $etat && -n ${PROFIL[$ssid]:-} ]] && etat="  · connu"
+    [[ -z $secu || $secu == -- ]] && secu=ouvert
+    entrees+=("$(ligne "$ic" "$ssid  · $signal %  · $secu  · canal $chan$etat")")
+  done < <(LC_ALL=C sort -t: -k1,1r -k2,2nr <<< "$liste")
+
+  n=${#ssids[@]}
+  entrees+=("$(ligne "$I_SCAN" "Rechercher à nouveau")" "$(ligne "$I_MASQUE" "Réseau masqué…")")
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Wifi")
+  [[ -n $idx ]] || return
+  if (( idx == n )); then reseaux yes; return; fi
+  if (( idx == n + 1 )); then reseau_masque; return; fi
+  connecter "${ssids[idx]}" "${secus[idx]}"
+}
+
+# Réseaux enregistrés, du plus récemment utilisé au plus ancien.
+connus() {
+  local t ts auto actif uuid nom quand idx
+  local -a uuids=() noms=() actifs=() autos=() entrees=()
+  while IFS=: read -r t ts auto actif uuid nom; do
+    [[ $t == 802-11-wireless && $nom != "$HOTSPOT" ]] || continue
+    uuids+=("$uuid"); noms+=("$nom"); actifs+=("$actif"); autos+=("$auto")
+    quand="jamais utilisé"
+    (( ts > 0 )) && quand="utilisé le $(date -d "@$ts" +%d/%m/%Y)"
+    entrees+=("$(ligne "$([[ $actif == yes ]] && printf '%s' "$I_OUI" || printf '%s' "$I_WIFI")" \
+                 "$nom  · $([[ $auto == yes ]] && echo auto || echo manuel)  · $quand")")
+  done < <(nmcli -t --escape no -f TYPE,TIMESTAMP,AUTOCONNECT,ACTIVE,UUID,NAME connection show 2>/dev/null \
+             | LC_ALL=C sort -t: -k2,2nr)
+  (( ${#uuids[@]} )) || { note "Wifi" "Aucun réseau enregistré"; return; }
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Réseaux connus")
+  [[ -n $idx ]] || return
+  action_connu "${uuids[idx]}" "${noms[idx]}" "${actifs[idx]}" "${autos[idx]}"
+}
+
+# action_connu UUID NOM ACTIF(yes/no) AUTO(yes/no)
+action_connu() {
+  local c
+  c=$({ if [[ $3 == yes ]]; then ligne "$I_COUPE" Déconnecter; else ligne "$I_LIEN" Connecter; fi
+        ligne "$I_QR" "Partager (QR code)"
+        if [[ $4 == yes ]]; then ligne "$I_AUTO" "Connexion auto : désactiver"
+        else ligne "$I_AUTO" "Connexion auto : activer"; fi
+        ligne "$I_SUPPR" Oublier; } | choisir "$2")
+  case $c in
+    Connecter)
+      note "Wifi" "Connexion à $2…"
+      if activer "$1"; then note "Wifi" "Connecté à $2"; else note "Wifi : échec" "$2 : $ERREUR"; fi ;;
+    Déconnecter)
+      nmcli connection down uuid "$1" >/dev/null 2>&1 && note "Wifi" "Déconnecté de $2" ;;
+    "Partager (QR code)")
+      tui "$MOI" _qr "$1" ;;
+    "Connexion auto : désactiver")
+      nmcli connection modify uuid "$1" connection.autoconnect no && note "Wifi" "$2 : connexion manuelle" ;;
+    "Connexion auto : activer")
+      nmcli connection modify uuid "$1" connection.autoconnect yes && note "Wifi" "$2 : connexion automatique" ;;
+    Oublier)
+      confirmer "Oublier $2 ?" "Le profil et son mot de passe seront supprimés." \
+        && nmcli connection delete uuid "$1" >/dev/null 2>&1 && note "Wifi" "$2 oublié" ;;
+  esac
+}
+
+# Échappe \ ; , : " pour le format « WIFI: » des QR codes.
+qr_echap() {
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//;/\\;}; s=${s//,/\\,}; s=${s//:/\\:}; s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
+
+# afficher_qr UUID — lancé DANS le terminal flottant : le mot de passe est lu ici,
+# il ne transite ni par la ligne de commande ni par l'environnement.
+afficher_qr() {
+  local uuid=${1:-} ssid km mdp="" type cache="" charge
+  [[ -n $uuid ]] || { echo "Usage : wifi _qr UUID" >&2; return 1; }
+  ssid=$(ssid_de "$uuid")
+  km=$(nmcli -g 802-11-wireless-security.key-mgmt connection show uuid "$uuid" 2>/dev/null)
+  [[ $(nmcli -g 802-11-wireless.hidden connection show uuid "$uuid" 2>/dev/null) == yes ]] && cache="H:true;"
+  case $km in
+    ""|owe)      type=nopass ;;
+    none)        type=WEP
+                 mdp=$(nmcli --escape no -s -g 802-11-wireless-security.wep-key0 connection show uuid "$uuid") ;;
+    wpa-psk|sae) type=WPA   # comme nmcli : WPA2 et WPA3 (SAE) annoncés « WPA »
+                 mdp=$(nmcli --escape no -s -g 802-11-wireless-security.psk connection show uuid "$uuid") ;;
+    *)           printf '\n  « %s » (%s) : partage par QR code impossible.\n' "$ssid" "$km"; attendre; return ;;
+  esac
+  charge="WIFI:T:$type;S:$(qr_echap "$ssid");"
+  [[ $type != nopass ]] && charge+="P:$(qr_echap "$mdp");"
+  charge+="$cache;"
+  clear
+  printf '\n  Wifi « %s »\n\n' "$ssid"
+  if command -v qrencode >/dev/null; then
+    printf '%s' "$charge" | qrencode -t ansiutf8 -m 2   # printf : pas de saut de ligne dans le code
+  else
+    nmcli device wifi show-password ifname "$IFACE"
+  fi
+  [[ $type != nopass ]] && printf '\n  Mot de passe : %s\n' "$mdp"
+  attendre
+}
+
+# Point d'accès : démarre ou arrête le profil HOTSPOT.
+hotspot() {
+  local uplink avert ssid sortie uuid rc
+  if nmcli -t -f NAME connection show --active 2>/dev/null | grep -qxF "$HOTSPOT"; then
+    confirmer "Arrêter le point d'accès ?" || return
+    nmcli connection down id "$HOTSPOT" >/dev/null 2>&1
+    nmcli device connect "$IFACE" >/dev/null 2>&1 &   # le wifi habituel revient
+    note "Point d'accès" "Arrêté"
+    return
+  fi
+  # La carte n'a qu'un canal : NetworkManager la passe en mode point d'accès et coupe
+  # le wifi client. Internet n'est partagé que via une autre interface (ethernet, USB).
+  uplink=$(ip -4 route show default 2>/dev/null \
+    | awk -v w="$IFACE" '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i+1) != w && $(i+1) !~ /^tailscale/) {print $(i+1); exit}}')
+  avert="Le wifi actuel sera coupé (un seul canal sur cette carte)."
+  if [[ -n $uplink ]]; then avert+=$'\n'"Internet partagé via $uplink."
+  else avert+=$'\n'"Aucun autre accès (ethernet, partage USB) : pas d'internet pour les invités."; fi
+  confirmer "Démarrer le point d'accès ?" "$avert" || return
+
+  if nmcli -t -f NAME connection show 2>/dev/null | grep -qxF "$HOTSPOT"; then
+    sortie=$(nmcli --wait 30 connection up id "$HOTSPOT" 2>&1); rc=$?
+  else
+    ssid=$(demander "Nom du point d'accès" "$(uname -n)-partage")
+    [[ -n $ssid ]] || ssid="$(uname -n)-partage"
+    # Sans « password », nmcli en génère un (WPA2) : aucun secret à transmettre.
+    sortie=$(nmcli device wifi hotspot ifname "$IFACE" con-name "$HOTSPOT" ssid "$ssid" 2>&1); rc=$?
+  fi
+  (( rc == 0 )) || { note "Point d'accès : échec" "${sortie#Error: }"; return 1; }
+  nmcli connection modify id "$HOTSPOT" connection.autoconnect no >/dev/null 2>&1
+  uuid=$(nmcli -g connection.uuid connection show id "$HOTSPOT" 2>/dev/null)
+  note "Point d'accès" "Actif : QR code à scanner dans le terminal"
+  tui "$MOI" _qr "$uuid"
+}
+
+ip_publique() {
+  local ip
+  note "IP publique" "Interrogation de ifconfig.me…"
+  if ip=$(curl -fsS --max-time 6 https://ifconfig.me/ip 2>/dev/null) && [[ -n $ip ]]; then
+    printf '%s' "$ip" | wl-copy
+    note "IP publique (copiée)" "$ip"
+  else
+    note "IP publique" "Pas de réponse (hors ligne ?)"
+  fi
+}
+
+# ajoute ICÔNE LIBELLÉ TEXTE VALEUR : une ligne d'infos (tableaux entrees/vals de infos).
+# Alignement en caractères (printf compterait les octets des lettres accentuées).
+ajoute() {
+  local pad=$(( 15 - ${#2} )); (( pad < 1 )) && pad=1
+  entrees+=("$(ligne "$1" "$2$(printf '%*s' "$pad" '')$3")"); vals+=("$4")
+}
+
+# Infos de connexion de l'interface qui porte la route par défaut (le wifi à défaut).
+# Entrée sur une ligne : copie la valeur.
+infos() {
+  local dev l k v freq lien rx tx sig="" chan="" idx bande
+  local -a vals=() entrees=()
+  dev=$(ip -4 route show default 2>/dev/null \
+    | awk '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i+1) !~ /^tailscale/) {print $(i+1); exit}}')
+  [[ -n $dev ]] || dev=$IFACE
+
+  while IFS= read -r l; do
+    k=${l%%:*}; v=${l#*:}
+    [[ -z $v || $v == -- ]] && continue
+    case $k in
+      GENERAL.CONNECTION) ajoute "$I_WIFI" Connexion "$v" "$v" ;;
+      GENERAL.HWADDR)     ajoute "$I_INFO" "Adresse MAC" "$v" "$v" ;;
+      IP4.ADDRESS*)       ajoute "$I_IP" IPv4 "$v" "${v%/*}" ;;
+      IP4.GATEWAY)        ajoute "$I_IP" Passerelle "$v" "$v" ;;
+      IP4.DNS*)           ajoute "$I_IP" DNS "$v" "$v" ;;
+      IP6.ADDRESS*)       [[ $v == fe80:* ]] || ajoute "$I_IP" IPv6 "$v" "${v%/*}" ;;
+    esac
+  done < <(nmcli -t --escape no -f GENERAL.CONNECTION,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS \
+             device show "$dev" 2>/dev/null)
+
+  if [[ $dev == "$IFACE" ]]; then
+    lien=$(iw dev "$IFACE" link 2>/dev/null)
+    freq=$(awk '/freq:/ {printf "%d", $2}' <<< "$lien")
+    rx=$(awk -F': ' '/rx bitrate/ {split($2, a, " "); print a[1] " " a[2]}' <<< "$lien")
+    tx=$(awk -F': ' '/tx bitrate/ {split($2, a, " "); print a[1] " " a[2]}' <<< "$lien")
+    IFS=: read -r sig chan < <(nmcli -t -f IN-USE,SIGNAL,CHAN device wifi list ifname "$IFACE" --rescan no 2>/dev/null \
+                                | awk -F: '$1=="*"{print $2 ":" $3; exit}')
+    if [[ -n $freq ]]; then
+      if (( freq > 5900 )); then bande="6 GHz"; elif (( freq > 4900 )); then bande="5 GHz"; else bande="2,4 GHz"; fi
+      ajoute "$I_WIFI" Bande "$bande, canal ${chan:-?} ($freq MHz)" "$freq"
+    fi
+    [[ -n $sig ]] && ajoute "$I_WIFI" Signal "$sig %" "$sig"
+    [[ -n $rx ]] && ajoute "$I_VITESSE" "Débit du lien" "reçu $rx, envoi $tx" "$rx / $tx"
+  fi
+  entrees+=("$(ligne "$I_WEB" "IP publique (interroge ifconfig.me)")"); vals+=(":publique")
+  if command -v speedtest-cli >/dev/null; then
+    entrees+=("$(ligne "$I_VITESSE" "Mesurer le débit réel (speedtest-cli)")"); vals+=(":speedtest")
+  fi
+
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Infos ($dev)")
+  [[ -n $idx ]] || return
+  case ${vals[idx]} in
+    :publique)  ip_publique ;;
+    :speedtest) tui bash -c 'speedtest-cli --simple; printf "\n  Entrée pour fermer "; read -r _' ;;
+    *)          copier "${vals[idx]}" ;;
+  esac
+}
+
+bascule() {
+  if wifi_actif; then
+    nmcli radio wifi off && note "Wifi" "Coupé"
+  else
+    nmcli radio wifi on && note "Wifi" "Activé"
+  fi
+}
+
+menu_wifi() {
+  local uuid ssid sig etat="Non connecté" c
+  if ! wifi_actif; then
+    c=$({ ligne "$I_WIFI" "Activer le wifi"; ligne "$I_TUI" "Avancé (nmtui)"; } | choisir "Wifi coupé")
+    case $c in
+      "Activer le wifi") bascule ;;
+      "Avancé (nmtui)")  tui nmtui ;;
+    esac
+    return
+  fi
+  uuid=$(uuid_actif)
+  if [[ -n $uuid ]]; then
+    ssid=$(ssid_de "$uuid")
+    sig=$(nmcli -t -f IN-USE,SIGNAL device wifi list ifname "$IFACE" --rescan no 2>/dev/null | awk -F: '$1=="*"{print $2; exit}')
+    etat="Connecté : $ssid${sig:+ ($sig %)}"
+    [[ $(mode_de "$uuid") == ap ]] && etat="Point d'accès actif : $ssid"
+  fi
+  c=$({ ligne "$I_INFO" "$etat"
+        ligne "$I_SCAN" "Réseaux à portée"
+        ligne "$I_CONNUS" "Réseaux connus"
+        [[ -n $uuid ]] && ligne "$I_QR" "Partager ce wifi (QR code)"
+        ligne "$I_AP" "Point d'accès (hotspot)"
+        ligne "$I_IP" "Infos de connexion"
+        ligne "$I_WIFI_OFF" "Couper le wifi"
+        ligne "$I_TUI" "Avancé (nmtui)"; } | choisir Wifi)
+  case $c in
+    Connecté*|"Non connecté"|"Point d'accès actif"*|"Infos de connexion") infos ;;
+    "Réseaux à portée")           reseaux ;;
+    "Réseaux connus")             connus ;;
+    "Partager ce wifi (QR code)") tui "$MOI" _qr "$uuid" ;;
+    "Point d'accès (hotspot)")    hotspot ;;
+    "Couper le wifi")             bascule ;;
+    "Avancé (nmtui)")             tui nmtui ;;
+  esac
+}
+
+case "${1:-}" in
+  aide|-h|--help) aide; exit 0 ;;
+esac
+[[ -n $IFACE ]] || { note "Wifi" "Aucune carte wifi gérée par NetworkManager"; exit 1; }
+
+case "${1:-}" in
+  "")       menu_wifi ;;
+  reseaux)  reseaux ;;
+  connus)   connus ;;
+  partager)
+    u=$(uuid_actif)
+    if [[ -n $u ]]; then tui "$MOI" _qr "$u"; else note "Wifi" "Aucun wifi connecté"; fi ;;
+  hotspot)  hotspot ;;
+  infos)    infos ;;
+  bascule)  bascule ;;
+  _qr)      afficher_qr "${2:-}" ;;
+  *)        aide >&2; exit 1 ;;
+esac

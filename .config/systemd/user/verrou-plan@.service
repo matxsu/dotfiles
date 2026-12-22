@@ -1,0 +1,7 @@
+# Généré par `verrou` : déclenche le préavis puis le verrouillage programmé %i.
+[Unit]
+Description=Verrouillage programmé (%i)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/verrou _declencher %i

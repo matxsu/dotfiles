@@ -1,0 +1,25 @@
+#!/bin/bash
+# Niri Lockscreen - Minimaliste avec horloge + blur
+
+# Screenshot du screen actuel
+SCREENSHOT="/tmp/lock-screenshot.png"
+wl-paste > "$SCREENSHOT" 2>/dev/null || import -window root "$SCREENSHOT"
+
+# Appliquer un blur avec ImageMagick si disponible
+if command -v convert &> /dev/null; then
+    convert "$SCREENSHOT" -blur 0x50 "$SCREENSHOT"
+fi
+
+# Afficher une fenêtre fullscreen avec l'image floutée + horloge
+# On utilise xdg-screensaver ou swaylock si dispo, sinon on crée un wrapper custom
+
+# Vérifier si swaylock est disponible
+if command -v swaylock &> /dev/null; then
+    swaylock -i "$SCREENSHOT" -f -c 000000 --font-size 32
+else
+    # Fallback : utiliser Noctalia lock natif
+    niri msg action toggle-lock
+fi
+
+# Cleanup
+rm -f "$SCREENSHOT"

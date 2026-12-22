@@ -1,3 +1,7 @@
 *.bak
 *.bak-*
 .DS_Store
+.config/zsh/env.local.zsh
+.config/zsh/local.zsh
+.config/niri/host.kdl
+.config/kitty/resize-window.json*

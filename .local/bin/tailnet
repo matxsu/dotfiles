@@ -1,0 +1,393 @@
+#!/usr/bin/env bash
+# tailnet — menu Tailscale fuzzel. Créé le 02/12/2026.
+# Usage :
+#   tailnet                   menu : état, appareils, SSH, exit node, Taildrop, options
+#   tailnet ssh               SSH rapide vers un appareil en ligne (Mod+Ctrl+Entrée)
+#   tailnet exit              choisir / couper l'exit node
+#   tailnet envoyer [FICHIER…]  Taildrop : envoyer (sans argument : sélecteur de fichiers)
+#   tailnet recevoir          Taildrop : déposer les fichiers reçus dans ~/Downloads
+#   tailnet etat              résumé texte, pour le terminal
+#   tailnet _waybar           JSON du module waybar custom/tailscale
+#   tailnet aide              cette aide
+# Lecture (état, appareils, ping, SSH, envoi) : sans droits particuliers. Écriture
+# (exit node, options, connexion, réception Taildrop) : il faut être « operator »
+# de tailscaled, une fois pour toutes :  sudo tailscale set --operator=$USER
+# Sans cela, la commande est rejouée avec sudo dans un terminal flottant.
+# MagicDNS est coupé sur ce tailnet : les appareils sont joints par leur IP 100.x.
+
+set -uo pipefail
+MOI=$(readlink -f "$0")
+ETAT="${XDG_STATE_HOME:-$HOME/.local/state}/tailnet"   # dernier utilisateur SSH par appareil
+CONSOLE="https://login.tailscale.com/admin/machines"
+SIGNAL_BARRE=12                                        # pkill -RTMIN+12 waybar (voir config.jsonc)
+
+# Icônes Nerd Font (codes Unicode, pour ne pas dépendre de l'éditeur).
+I_TS=$'\U000F0D3D'     I_TS_OFF=$'\U000F0319'  I_EXIT=$'\U000F01E7'   I_IP=$'\U000F0A5F'
+I_RESEAU=$'\U000F0317' I_SSH=$'\U000F08A9'     I_ENVOI=$'\U000F048A'  I_RECOIT=$'\U000F02FB'
+I_PING=$'\U000F0437'   I_OPTIONS=$'\U000F0493' I_WEB=$'\U000F059F'    I_COUPE=$'\U000F0338'
+I_LIEN=$'\U000F0337'   I_COPIE=$'\U000F018F'   I_FICHIER=$'\U000F0220' I_CLIP=$'\U000F014D'
+I_LINUX=$'\U000F033D'  I_APPLE=$'\U000F0035'   I_ANDROID=$'\U000F0032' I_WINDOWS=$'\U000F05B3'
+I_SERVEUR=$'\U000F048B' I_OUI=$'\U000F012C'    I_NON=$'\U000F0156'    I_DIAG=$'\U000F0430'
+
+aide() { sed -n '2,16p' "$MOI" | sed 's/^# \{0,1\}//'; }
+
+# Une entrée de menu : « icône  Libellé ».
+ligne() { printf '%s  %s\n' "$1" "$2"; }
+
+# fuzzel en mode menu, hauteur ajustée au nombre d'entrées (12 max).
+# _fuzzel INVITE LARGEUR [options fuzzel…]
+_fuzzel() {
+  local entrees n
+  entrees=$(cat)
+  n=$(grep -c . <<< "$entrees"); (( n > 12 )) && n=12; (( n < 1 )) && n=1
+  fuzzel --dmenu --prompt "$1 ❯ " --lines "$n" --width "$2" "${@:3}" <<< "$entrees" 2>/dev/null
+}
+# Entrées avec icône → renvoie le libellé seul.
+choisir() { _fuzzel "$1" 44 "${@:2}" | sed 's/^[^ ]*  //'; }
+# Listes au texte libre (appareils) → index (0…) de l'entrée, rien si Échap.
+choisir_index() { _fuzzel "$1" 64 --index --only-match "${@:2}"; }
+# confirmer QUESTION [DÉTAIL] : vrai si « Oui ».
+confirmer() {
+  local opt=()
+  [[ -n ${2:-} ]] && opt=(--mesg "$2")
+  [[ $({ ligne "$I_OUI" Oui; ligne "$I_NON" Non; } | choisir "$1" "${opt[@]}") == Oui ]]
+}
+
+note() { notify-send -a bureau -t 3500 "$1" "$2"; }
+# Outil en terminal dans une fenêtre flottante (règle app-id « tui-float » dans bureau.kdl).
+tui() { setsid -f kitty --class tui-float "$@" >/dev/null 2>&1; }
+# Commande dans le terminal flottant, qui attend Entrée avant de se fermer.
+tui_attendre() { tui bash -c '"$@"; printf "\n  Entrée pour fermer "; read -r _' tailnet "$@"; }
+copier() { printf '%s' "$1" | wl-copy && note "Copié" "$1"; }
+rafraichir_barre() { pkill -RTMIN+"$SIGNAL_BARRE" -x waybar 2>/dev/null; return 0; }
+ouvrir_console() { setsid -f xdg-open "$CONSOLE" >/dev/null 2>&1; }
+
+# ts_ecrire ARGS… : « tailscale ARGS… » ; sans droits operator, rejoue la commande
+# avec sudo dans un terminal flottant. 0 = fait, 2 = délégué au terminal, 1 = échec.
+ts_ecrire() {
+  local sortie
+  if sortie=$(tailscale "$@" 2>&1); then rafraichir_barre; return 0; fi
+  if grep -qiE 'access denied|permission|operator' <<< "$sortie"; then
+    note "Tailscale" "Droits insuffisants : commande rejouée avec sudo dans un terminal. Pour s'en passer : sudo tailscale set --operator=$USER"
+    tui_attendre sudo tailscale "$@"
+    return 2
+  fi
+  note "Tailscale : échec" "$(tail -n 3 <<< "$sortie")"
+  return 1
+}
+
+ST=""
+etat_json() { ST=$(tailscale status --json 2>/dev/null) && [[ -n $ST ]]; }
+
+# Appareils du tailnet (en ligne d'abord), un par ligne, champs séparés par \x1f
+# (séparateur non blanc : les champs vides sont conservés par read) :
+# en_ligne ip4 nom os exit_possible exit_actif liaison vu_le
+US=$'\x1f'
+appareils() {
+  jq -r '
+    [(.Peer // {})[]] | sort_by((if .Online then 0 else 1 end), (.DNSName // ""))[]
+    | ((.DNSName // "") | split(".")[0] // "") as $d
+    | [ (if .Online then "1" else "0" end),
+        ((.TailscaleIPs // []) | map(select(contains(":") | not)) | .[0] // ""),
+        (if $d == "" then (.HostName // "?") else $d end),
+        (.OS // "?"),
+        (if .ExitNodeOption then "1" else "0" end),
+        (if .ExitNode then "1" else "0" end),
+        # Liaison : directe, ou par un relais DERP (seulement si du trafic est en cours).
+        (if (.CurAddr // "") != "" then "liaison directe"
+         elif .Active and (.Relay // "") != "" then "via relais " + .Relay else "" end),
+        ((.LastSeen // "") | if . == "" or startswith("0001") then "" else .[8:10] + "/" + .[5:7] end)
+      ] | join("\u001f")' <<< "$ST"
+}
+
+icone_os() {
+  case $1 in
+    linux)          printf '%s' "$I_LINUX" ;;
+    android)        printf '%s' "$I_ANDROID" ;;
+    iOS|macOS|tvOS) printf '%s' "$I_APPLE" ;;
+    windows)        printf '%s' "$I_WINDOWS" ;;
+    *)              printf '%s' "$I_SERVEUR" ;;
+  esac
+}
+
+# choisir_appareil INVITE [en-ligne|exit] : remplit CH_IP, CH_NOM, CH_EXIT.
+choisir_appareil() {
+  local filtre=${2:-} on ip nom os exo exa liaison vu d idx
+  local -a ips=() noms=() exits=() entrees=()
+  etat_json || { note "Tailscale" "Service tailscaled injoignable"; return 1; }
+  while IFS=$US read -r on ip nom os exo exa liaison vu; do
+    [[ $filtre == en-ligne && $on != 1 ]] && continue
+    [[ $filtre == exit && $exo != 1 ]] && continue
+    [[ -n $ip ]] || continue
+    d="$nom  · $os"
+    if [[ $on == 1 ]]; then d+="  · ${liaison:-en ligne}"; else d+="  · hors ligne${vu:+ (vu le $vu)}"; fi
+    if [[ $exa == 1 ]]; then d+="  · exit node actif"; elif [[ $exo == 1 ]]; then d+="  · exit node possible"; fi
+    ips+=("$ip"); noms+=("$nom"); exits+=("$exo")
+    entrees+=("$(ligne "$(icone_os "$os")" "$d")")
+  done < <(appareils)
+  (( ${#ips[@]} )) || { note "Tailscale" "Aucun appareil disponible"; return 1; }
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "$1")
+  [[ -n $idx ]] || return 1
+  CH_IP=${ips[idx]} CH_NOM=${noms[idx]} CH_EXIT=${exits[idx]}
+}
+
+# ssh_rapide [IP NOM] : demande l'utilisateur (le dernier utilisé d'abord) puis ouvre
+# ssh dans une fenêtre kitty normale. ssh standard : clés et ~/.ssh/config habituels.
+ssh_rapide() {
+  local ip=${1:-} nom=${2:-} u fic
+  if [[ -z $ip ]]; then
+    choisir_appareil "SSH vers" en-ligne || return
+    ip=$CH_IP nom=$CH_NOM
+  fi
+  fic="$ETAT/ssh-$nom"
+  u=$({ [[ -f $fic ]] && cat "$fic"; echo root; echo "$USER"; } | awk 'NF && !vu[$0]++' \
+      | _fuzzel "Utilisateur sur $nom" 40 --placeholder "ou saisir un autre nom")
+  [[ -n $u ]] || return
+  mkdir -p "$ETAT" && printf '%s\n' "$u" > "$fic"
+  setsid -f kitty --title "ssh $u@$nom" ssh "$u@$ip" >/dev/null 2>&1
+}
+
+# Exit node : aucun, un appareil qui le propose, ou automatique ; accès LAN.
+exit_node() {
+  local actuel lan on ip nom os exo exa liaison vu idx ic
+  local -a cles=() entrees=() opt=()
+  etat_json || { note "Tailscale" "Service tailscaled injoignable"; return 1; }
+  actuel=$(jq -r '[(.Peer // {})[] | select(.ExitNode)][0] | (.TailscaleIPs // [])[0] // ""' <<< "$ST")
+  lan=$(tailscale debug prefs 2>/dev/null | jq -r '.ExitNodeAllowLANAccess // false')
+
+  cles+=(""); entrees+=("$(ligne "$([[ -z $actuel ]] && printf '%s' "$I_OUI" || printf '%s' "$I_COUPE")" "Aucun : trafic direct")")
+  while IFS=$US read -r on ip nom os exo exa liaison vu; do
+    [[ $exo == 1 && -n $ip ]] || continue
+    ic=$I_EXIT; [[ $exa == 1 ]] && ic=$I_OUI
+    cles+=("$ip"); entrees+=("$(ligne "$ic" "$nom  · $os  · $([[ $on == 1 ]] && echo "en ligne" || echo "hors ligne")")")
+  done < <(appareils)
+  if (( ${#cles[@]} > 1 )); then
+    cles+=("auto:any"); entrees+=("$(ligne "$I_EXIT" "Automatique (suggestion de Tailscale)")")
+  else
+    opt=(--mesg "Aucun exit node proposé dans le tailnet. Sur une machine du homelab :"$'\n'"tailscale set --advertise-exit-node, puis l'approuver dans la console.")
+    cles+=(":console"); entrees+=("$(ligne "$I_WEB" "Console d'administration")")
+  fi
+  cles+=(":lan")
+  entrees+=("$(ligne "$I_RESEAU" "Accès au réseau local via l'exit node : $([[ $lan == true ]] && echo oui || echo non)")")
+
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Exit node" "${opt[@]}")
+  [[ -n $idx ]] || return
+  case ${cles[idx]} in
+    :console) ouvrir_console ;;
+    :lan)     ts_ecrire set --exit-node-allow-lan-access="$([[ $lan == true ]] && echo false || echo true)" \
+                && note "Tailscale" "Accès LAN via l'exit node : $([[ $lan == true ]] && echo non || echo oui)" ;;
+    "")       ts_ecrire set --exit-node= && note "Tailscale" "Exit node coupé : trafic direct" ;;
+    *)        note "Tailscale" "Bascule de l'exit node…"
+              ts_ecrire set --exit-node="${cles[idx]}" \
+                && note "Tailscale" "Exit node : $(sed 's/^[^ ]*  //; s/  · .*//' <<< "${entrees[idx]}")" ;;
+  esac
+}
+
+# envoyer [FICHIER…] : Taildrop vers un de vos appareils (CIBLE_IP/CIBLE_NOM : cible imposée).
+envoyer() {
+  local -a fichiers=("$@") cibles=()
+  local src=fichiers c l idx ip nom sortie rc
+  if (( ${#fichiers[@]} == 0 )); then
+    c=$({ ligne "$I_FICHIER" "Choisir des fichiers"; ligne "$I_CLIP" "Texte du presse-papier"; } | choisir "Taildrop : envoyer")
+    case $c in
+      "Choisir des fichiers")
+        mapfile -t fichiers < <(zenity --file-selection --multiple --separator=$'\n' \
+                                  --title "Taildrop : fichiers à envoyer" 2>/dev/null)
+        (( ${#fichiers[@]} )) || return ;;
+      "Texte du presse-papier") src=presse-papier ;;
+      *) return ;;
+    esac
+  fi
+  if [[ -n ${CIBLE_IP:-} ]]; then
+    ip=$CIBLE_IP nom=${CIBLE_NOM:-$CIBLE_IP}
+  else
+    mapfile -t cibles < <(tailscale file cp --targets 2>/dev/null)
+    if (( ${#cibles[@]} == 0 )); then
+      note "Taildrop" "Aucun appareil ne peut recevoir : seuls vos appareils en ligne et non taggés le peuvent"
+      return 1
+    fi
+    idx=$(for l in "${cibles[@]}"; do ligne "$I_ENVOI" "${l#*$'\t'}"; done | choisir_index "Envoyer à")
+    [[ -n $idx ]] || return
+    ip=${cibles[idx]%%$'\t'*}; nom=${cibles[idx]#*$'\t'}; nom=${nom%%$'\t'*}
+  fi
+
+  if [[ $src == presse-papier ]]; then
+    note "Taildrop" "Envoi du presse-papier vers $nom…"
+    sortie=$(wl-paste --no-newline 2>/dev/null \
+      | tailscale file cp --name "presse-papier-$(date +%Y%m%d-%H%M%S).txt" - "$ip:" 2>&1); rc=$?
+  else
+    note "Taildrop" "Envoi de ${#fichiers[@]} fichier(s) vers $nom…"
+    sortie=$(tailscale file cp --update-interval=0 "${fichiers[@]}" "$ip:" 2>&1); rc=$?
+  fi
+  if (( rc == 0 )); then note "Taildrop" "Envoyé à $nom"
+  else note "Taildrop : échec" "$(tail -n 2 <<< "$sortie")"; fi
+}
+
+# recevoir : vide la boîte de réception Taildrop dans le dossier Téléchargements.
+recevoir() {
+  local dest avant apres sortie
+  dest=$(xdg-user-dir DOWNLOAD 2>/dev/null); [[ -d $dest ]] || dest="$HOME/Downloads"
+  avant=$(find "$dest" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+  if sortie=$(tailscale file get --conflict=rename "$dest" 2>&1); then
+    apres=$(find "$dest" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+    if (( apres > avant )); then note "Taildrop" "$((apres - avant)) fichier(s) reçu(s) dans $dest"
+    else note "Taildrop" "Aucun fichier en attente"; fi
+  elif grep -qiE 'access denied|permission|operator' <<< "$sortie"; then
+    # Pas de repli sudo ici : les fichiers appartiendraient à root.
+    note "Taildrop" "Réception réservée à l'operator : sudo tailscale set --operator=$USER (une fois)"
+  else
+    note "Taildrop : échec" "$(tail -n 2 <<< "$sortie")"
+  fi
+}
+
+# Options de ce poste (tailscale set), état lu dans les préférences locales.
+options() {
+  local prefs idx v i
+  local -a cles=(RouteAll CorpDNS ShieldsUp RunSSH ExitNodeAllowLANAccess)
+  local -a drapeaux=(accept-routes accept-dns shields-up ssh exit-node-allow-lan-access)
+  local -a libs=("Routes annoncées par les autres (accept-routes)"
+                 "DNS du tailnet (accept-dns)"
+                 "Bouclier : refuser les connexions entrantes (shields-up)"
+                 "Serveur SSH Tailscale sur ce PC (ssh)"
+                 "Accès au réseau local via l'exit node")
+  local -a vals=() entrees=()
+  prefs=$(tailscale debug prefs 2>/dev/null) || prefs='{}'
+  for i in "${!cles[@]}"; do
+    v=$(jq -r --arg k "${cles[i]}" '.[$k] | if . == null then "?" elif . then "oui" else "non" end' <<< "$prefs")
+    vals+=("$v")
+    entrees+=("$(ligne "$([[ $v == oui ]] && printf '%s' "$I_OUI" || printf '%s' "$I_NON")" "${libs[i]} : $v")")
+  done
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Options Tailscale" \
+          --mesg "Entrée : inverser l'option (tailscale set)")
+  [[ -n $idx ]] || return
+  if [[ ${vals[idx]} == oui ]]; then v=false; else v=true; fi
+  ts_ecrire set --"${drapeaux[idx]}"="$v" \
+    && note "Tailscale" "${libs[idx]} : $([[ $v == true ]] && echo oui || echo non)"
+}
+
+diagnostic() {
+  local c
+  c=$({ ligne "$I_PING" "Ping d'un appareil"; ligne "$I_DIAG" "Diagnostic réseau (netcheck)"
+        ligne "$I_RESEAU" "État complet (tailscale status)"; } | choisir "Diagnostic")
+  case $c in
+    "Ping d'un appareil")
+      choisir_appareil "Ping" && tui_attendre tailscale ping -c 5 "$CH_IP" ;;
+    "Diagnostic réseau (netcheck)")    tui_attendre tailscale netcheck ;;
+    "État complet (tailscale status)") tui_attendre tailscale status ;;
+  esac
+}
+
+# action_appareil : actions sur l'appareil choisi (CH_IP, CH_NOM, CH_EXIT).
+action_appareil() {
+  local c ip=$CH_IP nom=$CH_NOM
+  c=$({ ligne "$I_SSH" SSH; ligne "$I_PING" Ping; ligne "$I_ENVOI" "Envoyer un fichier"
+        ligne "$I_COPIE" "Copier l'IP ($ip)"
+        [[ $CH_EXIT == 1 ]] && ligne "$I_EXIT" "Utiliser comme exit node"; } | choisir "$nom")
+  case $c in
+    SSH)                  ssh_rapide "$ip" "$nom" ;;
+    Ping)                 tui_attendre tailscale ping -c 5 "$ip" ;;
+    "Envoyer un fichier") CIBLE_IP=$ip CIBLE_NOM=$nom envoyer ;;
+    "Copier l'IP"*)       copier "$ip" ;;
+    "Utiliser comme exit node")
+      ts_ecrire set --exit-node="$ip" && note "Tailscale" "Exit node : $nom" ;;
+  esac
+}
+
+menu_ts() {
+  local b ip moi ex en tot c
+  etat_json || { note "Tailscale" "Service tailscaled injoignable (systemctl status tailscaled)"; return 1; }
+  b=$(jq -r '.BackendState' <<< "$ST")
+  if [[ $b != Running ]]; then
+    c=$({ ligne "$I_LIEN" "Connecter Tailscale"; ligne "$I_WEB" "Console d'administration"; } \
+        | choisir "Tailscale : $b")
+    case $c in
+      "Connecter Tailscale")      ts_ecrire up && note "Tailscale" "Connecté" ;;
+      "Console d'administration") ouvrir_console ;;
+    esac
+    return
+  fi
+  IFS=$US read -r ip moi < <(jq -r '.Self | [((.TailscaleIPs // [])[0] // ""),
+                                    ((.DNSName // "") | split(".")[0] // "")] | join("\u001f")' <<< "$ST")
+  ex=$(jq -r '[(.Peer // {})[] | select(.ExitNode)][0].DNSName // "" | split(".")[0] // ""' <<< "$ST")
+  en=$(jq '[(.Peer // {})[] | select(.Online)] | length' <<< "$ST")
+  tot=$(jq '(.Peer // {}) | length' <<< "$ST")
+  c=$({ ligne "$I_IP" "$moi : $ip (copier)"
+        ligne "$I_RESEAU" "Appareils ($en / $tot en ligne)"
+        ligne "$I_SSH" "SSH rapide"
+        ligne "$I_EXIT" "Exit node : ${ex:-aucun}"
+        ligne "$I_ENVOI" "Envoyer (Taildrop)"
+        ligne "$I_RECOIT" "Recevoir (Taildrop)"
+        ligne "$I_PING" "Ping et diagnostic"
+        ligne "$I_OPTIONS" "Options"
+        ligne "$I_WEB" "Console d'administration"
+        ligne "$I_COUPE" "Déconnecter Tailscale"; } | choisir Tailscale)
+  case $c in
+    *"(copier)")                copier "$ip" ;;
+    Appareils*)                 choisir_appareil "Appareils" && action_appareil ;;
+    "SSH rapide")               ssh_rapide ;;
+    "Exit node"*)               exit_node ;;
+    "Envoyer (Taildrop)")       envoyer ;;
+    "Recevoir (Taildrop)")      recevoir ;;
+    "Ping et diagnostic")       diagnostic ;;
+    Options)                    options ;;
+    "Console d'administration") ouvrir_console ;;
+    "Déconnecter Tailscale")
+      confirmer "Déconnecter Tailscale ?" "L'accès SSH au homelab passe par Tailscale." \
+        && ts_ecrire down && note "Tailscale" "Déconnecté" ;;
+  esac
+}
+
+etat_texte() {
+  local on ip nom os exo exa liaison vu
+  etat_json || { echo "tailscaled injoignable"; return 1; }
+  jq -r '"État       : \(.BackendState)",
+         "Ce poste   : \((.Self.DNSName // "") | split(".")[0] // "")  \((.Self.TailscaleIPs // [])[0] // "")",
+         "Exit node  : \([(.Peer // {})[] | select(.ExitNode)][0].DNSName // "aucun" | split(".")[0])",
+         ((.Health // [])[] | "Alerte     : \(.)")' <<< "$ST"
+  echo
+  while IFS=$US read -r on ip nom os exo exa liaison vu; do
+    printf '  %-3s %-20s %-16s %-8s %s\n' "$([[ $on == 1 ]] && echo oui || echo non)" "$nom" "$ip" "$os" \
+      "$([[ $on == 1 ]] && echo "$liaison" || echo "${vu:+vu le $vu}")$([[ $exa == 1 ]] && echo "  [exit node]")"
+  done < <(appareils)
+}
+
+# JSON du module waybar : icône (et nom de l'exit node s'il y en a un), infobulle.
+waybar_json() {
+  local st
+  if ! command -v tailscale >/dev/null; then echo '{"text":""}'; return; fi
+  if ! st=$(tailscale status --json 2>/dev/null) || [[ -z $st ]]; then
+    jq -nc --arg t "$I_TS_OFF" '{text: $t, class: "arrete", tooltip: "Tailscale : service arrêté"}'
+    return
+  fi
+  jq -c --arg on "$I_TS" --arg off "$I_TS_OFF" --arg ex "$I_EXIT" '
+    def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+    def court: (.DNSName // "") | split(".")[0] // "";
+    [(.Peer // {})[]] as $p
+    | ($p | map(select(.ExitNode)) | .[0]) as $x
+    | if .BackendState == "Running" then
+        { text: (if $x then "\($ex) \($x | court | esc)" else $on end),
+          class: (if $x then "exit" else "connecte" end),
+          tooltip: ([ "Tailscale : connecté",
+                      "IP : \((.Self.TailscaleIPs // [])[0] // "?")",
+                      "Appareils en ligne : \($p | map(select(.Online)) | length) / \($p | length)",
+                      "Exit node : \(if $x then ($x | court) else "aucun" end)" ]
+                    + ((.Health // []) | map("Alerte : " + .))
+                    + ["", "Clic : menu  ·  clic droit : SSH rapide"]
+                    | join("\n") | esc) }
+      else
+        { text: $off, class: "arrete",
+          tooltip: ("Tailscale : \(.BackendState)\nClic : menu" | esc) }
+      end' <<< "$st"
+}
+
+case "${1:-}" in
+  "")             menu_ts ;;
+  ssh)            ssh_rapide ;;
+  exit)           exit_node ;;
+  envoyer)        shift; envoyer "$@" ;;
+  recevoir)       recevoir ;;
+  etat)           etat_texte ;;
+  _waybar)        waybar_json ;;
+  aide|-h|--help) aide ;;
+  *)              aide >&2; exit 1 ;;
+esac

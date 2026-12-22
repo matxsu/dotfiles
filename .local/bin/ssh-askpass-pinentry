@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ssh-askpass-pinentry — petit programme SSH_ASKPASS qui réutilise pinentry.
+#
+# Pourquoi : ssh, ssh-add et ssh-agent ont besoin d'un « askpass » graphique
+# quand il n'y a pas de terminal (git lancé depuis un éditeur) et pour les
+# confirmations de clés ajoutées avec -c (AddKeysToAgent confirm). Les askpass
+# des dépôts tirent KDE, LXQt ou X11 ; pinentry-gnome3 est déjà installé et
+# s'affiche nativement sous niri.
+#
+# Fonctionnement : on parle à pinentry son protocole texte (Assuan) :
+#   SETDESC <texte> puis GETPIN  -> pinentry répond « D <saisie> » puis « OK »
+#   CONFIRM                      -> « OK » (accepté) ou « ERR ... » (refusé)
+# ssh indique le type de demande dans SSH_ASKPASS_PROMPT (confirm, none, vide).
+#
+# Code de sortie : 0 = accepté (la saisie est écrite sur la sortie standard),
+# 1 = annulé. Rien n'est écrit sur disque ni dans les journaux.
+
+set -u
+
+pinentry_bin="${PINENTRY_SSH:-/usr/bin/pinentry-gnome3}"
+[[ -x $pinentry_bin ]] || pinentry_bin=/usr/bin/pinentry
+message="${1:-Phrase de passe SSH :}"
+
+# Encodage Assuan : %, retour chariot et saut de ligne doivent être échappés.
+encoder() {
+	local s=${1//%/%25}
+	s=${s//$'\r'/%0D}
+	s=${s//$'\n'/%0A}
+	printf '%s' "$s"
+}
+decoder() {
+	local s=${1//%0A/$'\n'}
+	s=${s//%0D/$'\r'}
+	s=${s//%25/%}
+	printf '%s' "$s"
+}
+
+desc=$(encoder "$message")
+
+case "${SSH_ASKPASS_PROMPT:-}" in
+confirm)
+	# Demande d'autorisation (clé ajoutée avec -c, ou ajout de clé « ask »).
+	reponse=$(printf 'SETTITLE SSH\nSETDESC %s\nSETOK Autoriser\nSETCANCEL Refuser\nCONFIRM\nBYE\n' \
+		"$desc" | "$pinentry_bin" 2>/dev/null)
+	grep -q '^ERR' <<<"$reponse" && exit 1
+	exit 0
+	;;
+none)
+	# Simple message (ex. « touche ta clé FIDO »). On l'affiche sans attendre
+	# de réponse utile ; ssh termine ce programme quand il n'en a plus besoin.
+	printf 'SETTITLE SSH\nSETDESC %s\nMESSAGE\nBYE\n' "$desc" | "$pinentry_bin" >/dev/null 2>&1
+	exit 0
+	;;
+*)
+	# Saisie d'une phrase de passe.
+	reponse=$(printf 'SETTITLE SSH\nSETDESC %s\nSETPROMPT Phrase :\nGETPIN\nBYE\n' \
+		"$desc" | "$pinentry_bin" 2>/dev/null)
+	grep -q '^ERR' <<<"$reponse" && exit 1
+	ligne=$(grep -m1 '^D ' <<<"$reponse") || exit 1
+	decoder "${ligne#D }"
+	printf '\n'
+	exit 0
+	;;
+esac

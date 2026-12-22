@@ -1,0 +1,5 @@
+battery-shutdown-notice.service
+fond-energie.service
+garde-temperature.timer
+ssh-agent.socket
+wayvnc.service

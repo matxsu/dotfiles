@@ -1,0 +1,13 @@
+acarsdec
+aldo
+cbonsai
+chocolate-doom
+davinci-resolve
+eden-bin
+marp-cli
+minecraft-launcher
+morse-x
+pyradio
+qrq
+radio
+unixcw

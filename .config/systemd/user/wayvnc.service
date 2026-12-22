@@ -1,0 +1,15 @@
+[Unit]
+Description=Serveur VNC wayvnc (bureau niri accessible via Tailscale)
+Documentation=man:wayvnc(1)
+PartOf=graphical-session.target
+After=graphical-session.target tailscaled.service
+Requisite=graphical-session.target
+
+[Service]
+# -r : dessine le curseur dans l'image (indispensable sur téléphone)
+ExecStart=/usr/bin/wayvnc --render-cursor
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

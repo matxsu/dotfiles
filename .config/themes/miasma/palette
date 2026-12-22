@@ -1,0 +1,14 @@
+# Palette — Miasma, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/miasma/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted : muted 4.x éclairci vers le texte (10 %).
+# Écart : c0 = selection 4.x (Omarchy 4.x met color0 = fond).
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+NOM="Miasma"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#222222"; fg="#c2c2b0"; accent="#78824b"; accent2="#c9a554"
+muted="#6f6f6d"; surface="#383838"; urgent="#a55555"; warn="#b36d43"; ok="#5f875f"
+sel_bg="#383838"; sel_fg="#c2c2b0"; cursor="#c2c2b0"
+c0="#383838"; c1="#685742"; c2="#5f875f"; c3="#b36d43"; c4="#78824b"; c5="#bb7744"; c6="#c9a554"; c7="#c2c2b0"
+c8="#6f6f6d"; c9="#685742"; c10="#5f875f"; c11="#b36d43"; c12="#78824b"; c13="#bb7744"; c14="#c9a554"; c15="#c2c2b0"

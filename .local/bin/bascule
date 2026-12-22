@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# bascule — interrupteurs du bureau (remplace ceux de Noctalia). Créé le 01/12/2026.
+# Usage : bascule dnd | veilleuse | anti-veille | barre
+# Les retours passent par mako avec app-name « bureau » (visibles même en ne pas déranger).
+# Chaque bascule rafraîchit aussi son témoin dans waybar (signaux 9 à 11, voir config.jsonc).
+
+set -uo pipefail
+note() { notify-send -a bureau -t 2500 "$1" "$2"; }
+# rafraichir N : relit tout de suite le module waybar qui écoute le signal RTMIN+N.
+rafraichir() { pkill -RTMIN+"$1" -x waybar 2>/dev/null; true; }
+
+case "${1:-}" in
+  dnd)
+    makoctl mode -t do-not-disturb >/dev/null
+    if makoctl mode | grep -qx do-not-disturb; then
+      note "Ne pas déranger" "Activé"
+    else
+      note "Ne pas déranger" "Désactivé"
+    fi
+    rafraichir 10 ;;
+  veilleuse)
+    # Réglages repris de Noctalia : 4000 K la nuit, 6500 K le jour, 18:30 - 06:30.
+    if pkill -x wlsunset; then
+      note "Veilleuse" "Désactivée"
+    else
+      setsid -f wlsunset -t 4000 -T 6500 -S 06:30 -s 18:30 >/dev/null 2>&1
+      note "Veilleuse" "Activée : lumière chaude de 18:30 à 06:30"
+    fi
+    sleep 0.2; rafraichir 11 ;;
+  anti-veille)
+    # Plus de veille automatique depuis le 02/12/2026 : l'anti-veille sert à garder le PC
+    # allumé même capot fermé (verrou systemd-inhibit sur la veille et le capot).
+    # NE PAS arrêter hypridle : il verrouille avant une veille déclenchée par l'utilisateur.
+    if pkill -f 'systemd-inhibit --what=sleep:handle-lid-switch --who=anti-veille'; then
+      note "Anti-veille" "Désactivé : fermer le capot remet le PC en veille"
+    else
+      setsid -f systemd-inhibit --what=sleep:handle-lid-switch --who=anti-veille \
+        --why="Garder le PC allumé (bascule anti-veille)" --mode=block sleep infinity >/dev/null 2>&1
+      note "Anti-veille" "Activé : le PC reste allumé, même capot fermé"
+    fi
+    sleep 0.2; rafraichir 9 ;;
+  barre)
+    pkill -SIGUSR1 -x waybar ;;
+  *)
+    echo "Usage : bascule dnd | veilleuse | anti-veille | barre" >&2
+    exit 1 ;;
+esac

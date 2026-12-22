@@ -1,0 +1,19 @@
+# ~/.config/systemd/user/battery-shutdown-notice.service — 2026-12-18
+# At login, explain a previous shutdown caused by an empty battery
+# (see ~/.local/bin/battery-shutdown-notice).
+# Enable: systemctl --user enable battery-shutdown-notice.service
+# Undo:   systemctl --user disable battery-shutdown-notice.service
+
+[Unit]
+Description=Notify when the previous session ended on an empty battery
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+# Leave the notification daemon time to start.
+ExecStartPre=/usr/bin/sleep 8
+ExecStart=%h/.local/bin/battery-shutdown-notice
+
+[Install]
+WantedBy=graphical-session.target

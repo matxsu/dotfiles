@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# theme — sélecteur de thèmes à la Omarchy, sans Noctalia. Créé le 01/12/2026
+# (menu revu le 02/12/2026 : 26 thèmes dont 20 repris d'Omarchy).
+# (L'ancienne version, qui pilotait Noctalia, est sauvegardée dans ~/.local/state/theme/.)
+#
+# Usage :
+#   theme                  thème actuel et thèmes disponibles
+#   theme <nom>            appliquer un thème (voir `theme liste`)
+#   theme menu             choisir dans fuzzel (Mod+Ctrl+Shift+Espace)
+#   theme suivant          thème suivant de la liste
+#   theme clair | sombre   Catppuccin Latte / retour au dernier thème sombre
+#   theme liste            noms des thèmes
+#   theme verifier         génère chaque thème à blanc et contrôle le résultat
+#   theme wall …           raccourci vers `fond` (compatibilité)
+#
+# Un thème = ~/.config/themes/<nom>/palette. Les modèles de ~/.config/themes/modeles/
+# y piochent ({{cle}} ; {{cle.x}} = la même couleur sans #) pour générer :
+#   kitty (themes/theme.conf), fuzzel (themes/theme), mako (config), waybar (couleurs.css),
+#   niri (theme-border.kdl), hyprlock (hyprlock-couleurs.conf), starship (bloc palette).
+# tmux et vim suivent les 16 couleurs de kitty ; vim et GTK suivent aussi le mode clair/sombre.
+# Nouveau thème : copier un dossier de ~/.config/themes, changer les couleurs, `theme <nom>`.
+
+set -uo pipefail
+T="$HOME/.config/themes"
+M="$T/modeles"
+ETAT="${XDG_STATE_HOME:-$HOME/.local/state}/theme"
+BIN="$HOME/.local/bin"
+mkdir -p "$ETAT"
+
+CLES=(NOM MODE bg fg accent accent2 muted surface urgent warn ok sel_bg sel_fg cursor
+      c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15)
+
+liste()  { local p; for p in "$T"/*/palette; do [[ -f $p ]] && basename "$(dirname "$p")"; done; }
+actuel() { cat "$ETAT/actuel" 2>/dev/null || echo "aucun"; }
+nom_de() { grep -m1 -oP '^NOM="\K[^"]+' "$T/$1/palette"; }
+
+# Charge la palette du thème $1 dans les variables du script.
+charger() {
+  local p="$T/$1/palette"
+  [[ -f $p ]] || { echo "theme : inconnu : $1 (voir : theme liste)" >&2; return 1; }
+  FOND=""
+  # shellcheck disable=SC1090
+  source "$p"
+}
+
+# rendre MODELE DESTINATION : remplace les {{cle}} ; échoue s'il en reste un.
+rendre() {
+  local script="" k v
+  for k in "${CLES[@]}"; do
+    v=${!k-}
+    [[ -n $v ]] || { echo "theme : « $k » manque dans la palette" >&2; return 1; }
+    script+="s|{{$k}}|$v|g;s|{{$k.x}}|${v#\#}|g;"
+  done
+  sed -e "$script" "$1" > "$2.tmp" || return 1
+  if grep -q '{{' "$2.tmp"; then
+    echo "theme : clé inconnue dans $1 : $(grep -o '{{[^}]*}}' "$2.tmp" | sort -u | tr '\n' ' ')" >&2
+    rm -f "$2.tmp"; return 1
+  fi
+  mv "$2.tmp" "$2"
+}
+
+# Remplace le bloc palette de starship.toml (entre les marqueurs THEME STARSHIP PALETTE).
+palette_starship() {
+  local f=$1 bloc
+  bloc=$(mktemp)
+  rendre "$M/starship-palette.toml" "$bloc" || { rm -f "$bloc"; return 1; }
+  awk -v src="$bloc" '
+    /^# >>> THEME STARSHIP PALETTE >>>/ { print; while ((getline l < src) > 0) print l; saute=1; next }
+    /^# <<< THEME STARSHIP PALETTE <<</ { saute=0 }
+    !saute' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  rm -f "$bloc"
+}
+
+# Génère tous les fichiers sous la racine $1 (même arborescence que $HOME).
+generer() {
+  local R=$1
+  mkdir -p "$R/.config/kitty/themes" "$R/.config/fuzzel/themes" "$R/.config/mako" \
+           "$R/.config/waybar" "$R/.config/niri" "$R/.config/hypr"
+  cp "$HOME/.config/starship.toml" "$R/.config/starship.toml"
+  rendre "$M/kitty.conf"    "$R/.config/kitty/themes/theme.conf"       &&
+  rendre "$M/fuzzel"        "$R/.config/fuzzel/themes/theme"           &&
+  rendre "$M/mako"          "$R/.config/mako/config"                   &&
+  rendre "$M/waybar.css"    "$R/.config/waybar/couleurs.css"           &&
+  rendre "$M/niri.kdl"      "$R/.config/niri/theme-border.kdl"         &&
+  rendre "$M/hyprlock.conf" "$R/.config/hypr/hyprlock-couleurs.conf"   &&
+  palette_starship "$R/.config/starship.toml"
+}
+
+# Contrôle une génération : niri accepte les couleurs, starship lit sa config.
+controler() {
+  local R=$1
+  printf 'include "%s"\ninclude "%s"\n' "$HOME/.config/niri/config.kdl" \
+    "$R/.config/niri/theme-border.kdl" > "$R/niri-test.kdl"
+  niri validate -c "$R/niri-test.kdl" >/dev/null 2>&1 || { echo "theme : niri refuse les couleurs générées" >&2; return 1; }
+  if command -v starship >/dev/null; then
+    STARSHIP_CONFIG="$R/.config/starship.toml" starship print-config >/dev/null 2>&1 \
+      || { echo "theme : starship.toml généré invalide" >&2; return 1; }
+  fi
+}
+
+appliquer() {
+  local d=$1 tmp f
+  charger "$d" || return 1
+  tmp=$(mktemp -d)
+  if ! generer "$tmp" || ! controler "$tmp"; then
+    rm -rf "$tmp"; echo "theme : rien n'a été modifié" >&2; return 1
+  fi
+  rm -f "$tmp/niri-test.kdl"
+  while IFS= read -r f; do install -D -m 644 "$tmp/$f" "$HOME/$f"; done < <(cd "$tmp" && find . -type f -printf '%P\n')
+  rm -rf "$tmp"
+
+  echo "$d" > "$ETAT/actuel"; echo "$MODE" > "$ETAT/mode"
+  [[ $MODE == dark ]] && echo "$d" > "$ETAT/dernier-sombre"
+
+  # Recharger ce qui tourne (niri recharge tout seul sa config).
+  pkill -USR1 -x kitty 2>/dev/null
+  makoctl reload 2>/dev/null
+  pkill -SIGUSR2 -x waybar 2>/dev/null
+  command -v gsettings >/dev/null && gsettings set org.gnome.desktop.interface color-scheme "prefer-$MODE" 2>/dev/null
+  [[ -n ${FOND:-} ]] && "$BIN/fond" "$FOND" >/dev/null 2>&1
+  notify-send -a bureau -t 2500 "Thème" "$NOM" 2>/dev/null
+  echo "Thème appliqué : $NOM"
+}
+
+# colonne TEXTE LARGEUR : remplissage en caractères (printf %-20s compte les octets).
+colonne() { local s=$1 w=$2; (( ${#s} + 2 > w )) && w=$(( ${#s} + 2 )); printf '%s%*s' "$s" $(( w - ${#s} )) ''; }
+
+# Menu fuzzel (revu le 02/12/2026, chantier visuel) : une ligne « dossier<TAB>affichage »,
+# fuzzel affiche le nom et le mode, renvoie le dossier ; le thème actuel est présélectionné.
+menu() {
+  local cur d n mode i=0 idx=0 total sel lignes=""
+  local I_THEME=$'\U000F03D8' I_ACTUEL=$'\U000F012C'
+  cur=$(actuel)
+  for d in $(liste); do
+    n=$(nom_de "$d")
+    mode=$(grep -m1 -oP '\bMODE=\K\w+' "$T/$d/palette")
+    [[ $mode == light ]] && mode=clair || mode=sombre
+    if [[ $d == "$cur" ]]; then idx=$i; lignes+="$d"$'\t'"$I_ACTUEL  $(colonne "$n" 20)$mode · actuel"$'\n'
+    else lignes+="$d"$'\t'"$I_THEME  $(colonne "$n" 20)$mode"$'\n'; fi
+    i=$(( i + 1 ))
+  done
+  total=$i
+  sel=$(printf '%s' "$lignes" | fuzzel --dmenu --prompt "❯ " --placeholder "Filtrer…" \
+          --mesg "Menu › Thème"$'\n'"Actuel : $( [[ $cur != aucun ]] && nom_de "$cur" || echo aucun ) · $total thèmes" \
+          --lines $(( total < 14 ? total : 14 )) --width 44 \
+          --with-nth 2 --accept-nth 1 --match-nth 2 --select-index "$idx" 2>/dev/null)
+  [[ -n $sel && -f $T/$sel/palette ]] && appliquer "$sel"
+}
+
+suivant() {
+  local l i cur
+  mapfile -t l < <(liste); cur=$(actuel)
+  for i in "${!l[@]}"; do [[ ${l[i]} == "$cur" ]] && { appliquer "${l[$(( (i + 1) % ${#l[@]} ))]}"; return; }; done
+  appliquer "${l[0]}"
+}
+
+verifier() {
+  local d tmp echec=0
+  for d in $(liste); do
+    tmp=$(mktemp -d)
+    if charger "$d" && generer "$tmp" && controler "$tmp"; then
+      printf '  ok     %-18s %s\n' "$d" "$NOM"
+    else
+      printf '  ÉCHEC  %s\n' "$d"; echec=1
+    fi
+    rm -rf "$tmp"
+  done
+  return $echec
+}
+
+case "${1:-}" in
+  "")              echo "Thème actuel : $(actuel)"; echo "Disponibles  : $(liste | paste -sd' ')" ;;
+  liste)           liste ;;
+  menu)            menu ;;
+  suivant|next)    suivant ;;
+  clair|light)     appliquer catppuccin-latte ;;
+  sombre|dark)     appliquer "$(cat "$ETAT/dernier-sombre" 2>/dev/null || echo nuit)" ;;
+  toggle)          if [[ $(cat "$ETAT/mode" 2>/dev/null) == light ]]; then "$0" sombre; else "$0" clair; fi ;;
+  verifier)        verifier ;;
+  wall)            shift; exec "$BIN/fond" "$@" ;;
+  set)             appliquer "${@: -1}" ;;   # ancien « theme set … <nom> »
+  -h|--help)       sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)               appliquer "$1" ;;
+esac

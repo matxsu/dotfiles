@@ -1,0 +1,14 @@
+# Palette — Osaka Jade, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, tag v3.8.4, themes/osaka-jade/colors.toml (thème retiré en 4.x).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : thème absent d'Omarchy 4.x : rôles reconstruits depuis le tag v3.8.4.
+# Écart : muted : muted 4.x éclairci vers le texte (5 %).
+# Écart : warn : case yellow non chaude ou illisible, pris bright_yellow.
+NOM="Osaka Jade"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#111c18"; fg="#c1c497"; accent="#509475"; accent2="#2dd5b7"
+muted="#586d5e"; surface="#23372b"; urgent="#ff5345"; warn="#e5c736"; ok="#549e6a"
+sel_bg="#23372b"; sel_fg="#d7c995"; cursor="#d7c995"
+c0="#23372b"; c1="#ff5345"; c2="#549e6a"; c3="#459451"; c4="#509475"; c5="#d2689c"; c6="#2dd5b7"; c7="#c1c497"
+c8="#586d5e"; c9="#db9f9c"; c10="#63b07a"; c11="#e5c736"; c12="#acd4cf"; c13="#75bbb3"; c14="#8cd3cb"; c15="#d7c995"

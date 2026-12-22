@@ -1,0 +1,14 @@
+# Palette — Rosé Pine Dawn, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/rose-pine/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted : muted 4.x éclairci vers le texte (55 %).
+# Écart : c0 = selection 4.x (Omarchy 4.x met color0 = fond).
+# Écart : ok : accent (pas de vert lisible).
+NOM="Rosé Pine Dawn"; MODE=light
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#faf4ed"; fg="#575279"; accent="#56949f"; accent2="#907aa9"
+muted="#8d889f"; surface="#dfdad9"; urgent="#b4637a"; warn="#cf8057"; ok="#56949f"
+sel_bg="#dfdad9"; sel_fg="#575279"; cursor="#575279"
+c0="#dfdad9"; c1="#b4637a"; c2="#286983"; c3="#ea9d34"; c4="#56949f"; c5="#907aa9"; c6="#d7827e"; c7="#575279"
+c8="#8d889f"; c9="#b4637a"; c10="#286983"; c11="#ea9d34"; c12="#56949f"; c13="#907aa9"; c14="#d7827e"; c15="#575279"

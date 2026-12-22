@@ -1,0 +1,8 @@
+# Palette — Nuit : noir et bleu (tes couleurs de départ, ex-Noctalia).
+NOM="Nuit"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#000000"; fg="#ffffff"; accent="#3584e4"; accent2="#1b467c"
+muted="#5e5c64"; surface="#241f31"; urgent="#c01c28"; warn="#f5c211"; ok="#2ec27e"
+sel_bg="#3584e4"; sel_fg="#ffffff"; cursor="#ffffff"
+c0="#241f31"; c1="#c01c28"; c2="#2ec27e"; c3="#f5c211"; c4="#1e78e4"; c5="#9841bb"; c6="#0ab9dc"; c7="#c0bfbc"
+c8="#5e5c64"; c9="#ed333b"; c10="#57e389"; c11="#f8e45c"; c12="#51a1ff"; c13="#c061cb"; c14="#4fd2fd"; c15="#ffffff"

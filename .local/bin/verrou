@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# verrou — tes verrouillages d'écran, choisis par toi. Créé le 02/12/2026.
+#
+#   verrou                      interface interactive (fzf) ; alias zsh : vr
+#   verrou liste                verrouillages programmés
+#   verrou ajouter NOM HH:MM [JOURS] [PREAVIS] [LIBELLÉ]
+#                               JOURS : tous (défaut) | semaine | weekend | lun,mer,ven…
+#                               PREAVIS : minutes de compte à rebours avant (défaut 5)
+#   verrou activer | desactiver | supprimer NOM
+#   verrou off | on             tout couper / tout réactiver (les réglages sont gardés)
+#   verrou session [T P N]      session : T min de travail puis écran verrouillé P min
+#                               de pause, N fois (défaut 50 10 3) ; tourne en arrière-plan
+#   verrou stop                 arrêter la session en cours
+#   verrou etat                 état, prochains verrouillages
+#
+# Préavis : une fenêtre compte à rebours s'ouvre avant chaque verrouillage programmé ;
+# Q pour reporter (5/10/15 min), verrouiller tout de suite ou annuler pour cette fois.
+# Pendant une pause de session, l'écran de verrouillage affiche le temps restant et
+# waybar affiche le temps de travail restant (comme les minuteurs).
+# Réglages (texte, modifiables à la main) : ~/.config/verrou/plannings et sessions.
+# Mécanique : une minuterie systemd utilisateur par verrouillage (verrou-plan@NOM.timer).
+
+set -uo pipefail
+
+# Chemin rapide pour hyprlock (label appelé chaque seconde) : temps de pause restant,
+# sans lancer le moindre processus (fonctions internes de bash uniquement).
+if [[ ${1:-} == _ecran ]]; then
+  f="${XDG_STATE_HOME:-$HOME/.local/state}/verrou/pause"
+  [[ -r $f ]] || exit 0
+  IFS='|' read -r fin lib < "$f"
+  reste=$(( fin - EPOCHSECONDS ))
+  if (( reste > 0 )); then printf '%s : %02d:%02d\n' "$lib" $(( reste / 60 )) $(( reste % 60 ))
+  else printf 'Pause terminée : tu peux reprendre\n'; fi
+  exit 0
+fi
+
+MOI=$(readlink -f "$0")
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/verrou"
+PLAN="$CONF/plannings"
+SESS="$CONF/sessions"
+OFF="$CONF/desactive"
+UNITES="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+ETAT="${XDG_STATE_HOME:-$HOME/.local/state}/verrou"
+MINUT="${XDG_STATE_HOME:-$HOME/.local/state}/minuteur"   # partagé avec `minuteur` (waybar)
+U=${VERROU_UNITE:-60}        # secondes par « minute » (tests : VERROU_UNITE=1)
+SIMULER=${VERROU_SIMULER:-0} # 1 = ne verrouille pas vraiment (tests)
+mkdir -p "$CONF" "$ETAT" "$MINUT" "$UNITES"
+
+[[ -f $PLAN ]] || cat > "$PLAN" <<'EOF'
+# Verrouillages programmés : nom|HH:MM|jours|préavis (min)|actif (1/0)|libellé
+# jours : tous | semaine | weekend | liste (lun,mar,mer,jeu,ven,sam,dim)
+# Géré par la commande `verrou` ; après une modification à la main : verrou appliquer
+EOF
+[[ -f $SESS ]] || cat > "$SESS" <<'EOF'
+# Sessions enregistrées : nom|travail (min)|pause (min)|cycles
+Focus|25|5|4
+Révision|50|10|3
+Travail profond|90|20|2
+EOF
+
+aide() { sed -n '2,24p' "$MOI" | sed 's/^# \{0,1\}//'; }
+erreur() { echo "verrou : $*" >&2; return 1; }
+notifier() { notify-send -a minuteur "$@" 2>/dev/null; }   # app « minuteur » : passe en « ne pas déranger »
+
+# ---------------------------------------------------------------- plannings
+lire_plans() { grep -vE '^[[:space:]]*(#|$)' "$PLAN" 2>/dev/null; }
+plan_de() { lire_plans | awk -F'|' -v n="$1" '$1 == n'; }
+
+nom_valide() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || erreur "nom « $1 » : minuscules, chiffres et tirets uniquement"; }
+heure_valide() { [[ $1 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || erreur "heure « $1 » : format HH:MM"; }
+
+# Jours au format systemd ; $2 = 1 pour décaler d'un jour en arrière (préavis avant minuit).
+jours_systemd() {
+  local j=$1 dec=${2:-0} liste res="" d
+  local -A num=([lun]=0 [mar]=1 [mer]=2 [jeu]=3 [ven]=4 [sam]=5 [dim]=6)
+  local -a en=(Mon Tue Wed Thu Fri Sat Sun)
+  case $j in
+    tous)    echo ""; return ;;
+    semaine) liste="lun,mar,mer,jeu,ven" ;;
+    weekend) liste="sam,dim" ;;
+    *)       liste=$j ;;
+  esac
+  for d in ${liste//,/ }; do
+    [[ -n ${num[$d]-} ]] || { erreur "jour inconnu : $d (lun mar mer jeu ven sam dim)"; return 1; }
+    res+="${res:+,}${en[$(( (num[$d] - dec + 7) % 7 ))]}"
+  done
+  echo "$res"
+}
+
+# Expression OnCalendar : heure du verrouillage moins le préavis.
+calendrier() {   # NOM HH:MM JOURS PREAVIS
+  local h=${2%%:*} m=${2##*:} t dec=0 jours
+  t=$(( 10#$h * 60 + 10#$m - $4 ))
+  (( t < 0 )) && { t=$(( t + 1440 )); dec=1; }
+  jours=$(jours_systemd "$3" "$dec") || return 1
+  printf '%s*-*-* %02d:%02d:00\n' "${jours:+$jours }" $(( t / 60 )) $(( t % 60 ))
+}
+
+assurer_service() {
+  cat > "$UNITES/verrou-plan@.service" <<'EOF'
+# Généré par `verrou` : déclenche le préavis puis le verrouillage programmé %i.
+[Unit]
+Description=Verrouillage programmé (%i)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/verrou _declencher %i
+EOF
+}
+
+# Recrée les minuteries systemd à partir du fichier plannings.
+appliquer() {
+  local nom heure jours preavis actif libelle cal f garde=" "
+  assurer_service
+  while IFS='|' read -r nom heure jours preavis actif libelle; do
+    cal=$(calendrier "$nom" "$heure" "$jours" "$preavis") || continue
+    systemd-analyze calendar "$cal" >/dev/null 2>&1 || { erreur "calendrier refusé pour $nom : $cal"; continue; }
+    cat > "$UNITES/verrou-plan@$nom.timer" <<EOF
+# Généré par \`verrou\` ($libelle) : ne pas éditer, utiliser \`verrou\`.
+[Unit]
+Description=Verrouillage programmé : $libelle ($heure, $jours, préavis $preavis min)
+
+[Timer]
+OnCalendar=$cal
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+EOF
+    garde+="$nom "
+  done < <(lire_plans)
+  # Minuteries de plannings supprimés
+  for f in "$UNITES"/verrou-plan@*.timer; do
+    [[ -e $f ]] || continue
+    nom=${f##*verrou-plan@}; nom=${nom%.timer}
+    if [[ $garde != *" $nom "* ]]; then
+      systemctl --user disable --now "verrou-plan@$nom.timer" >/dev/null 2>&1
+      rm -f "$f"
+    fi
+  done
+  systemctl --user daemon-reload
+  while IFS='|' read -r nom heure jours preavis actif libelle; do
+    if [[ $actif == 1 ]]; then
+      systemctl --user enable --now "verrou-plan@$nom.timer" >/dev/null 2>&1
+      systemctl --user restart "verrou-plan@$nom.timer" >/dev/null 2>&1   # prend le nouvel horaire
+    else
+      systemctl --user disable --now "verrou-plan@$nom.timer" >/dev/null 2>&1
+    fi
+  done < <(lire_plans)
+}
+
+ecrire_plan() {   # NOM HH:MM JOURS PREAVIS ACTIF LIBELLÉ (remplace s'il existe)
+  local tmp
+  nom_valide "$1" && heure_valide "$2" || return 1
+  [[ $4 =~ ^[0-9]+$ ]] || { erreur "préavis : nombre de minutes"; return 1; }
+  calendrier "$1" "$2" "$3" "$4" >/dev/null || return 1
+  tmp=$(mktemp)
+  awk -F'|' -v n="$1" '$1 != n' "$PLAN" > "$tmp"
+  printf '%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-Verrouillage $1}" >> "$tmp"
+  mv "$tmp" "$PLAN"
+  appliquer
+}
+
+changer_actif() {   # NOM 0|1
+  local ligne
+  ligne=$(plan_de "$1"); [[ -n $ligne ]] || { erreur "inconnu : $1"; return 1; }
+  IFS='|' read -r n h j p a l <<< "$ligne"
+  ecrire_plan "$n" "$h" "$j" "$p" "$2" "$l"
+}
+
+supprimer() {
+  local tmp
+  [[ -n $(plan_de "$1") ]] || { erreur "inconnu : $1"; return 1; }
+  tmp=$(mktemp); awk -F'|' -v n="$1" '$1 != n' "$PLAN" > "$tmp"; mv "$tmp" "$PLAN"
+  appliquer
+}
+
+lister() {
+  local nom heure jours preavis actif libelle
+  [[ -f $OFF ]] && echo "(tout est désactivé : verrou on pour réactiver)"
+  while IFS='|' read -r nom heure jours preavis actif libelle; do
+    printf '[%s] %-12s %s  %-14s préavis %2s min  %s\n' \
+      "$([[ $actif == 1 ]] && echo x || echo ' ')" "$nom" "$heure" "$jours" "$preavis" "$libelle"
+  done < <(lire_plans)
+}
+
+# ------------------------------------------------------------- verrouillage
+verrouiller() {
+  if [[ $SIMULER == 1 ]]; then notifier "Simulation" "L'écran se verrouillerait maintenant"; return; fi
+  niri msg action spawn -- sh -c 'pidof hyprlock >/dev/null || exec hyprlock' 2>/dev/null \
+    || { pidof hyprlock >/dev/null || setsid -f hyprlock >/dev/null 2>&1; }
+}
+
+# Lancé par la minuterie systemd : ouvre la fenêtre de préavis (hors du service).
+declencher() {
+  local ligne n h j p a l
+  [[ -f $OFF ]] && exit 0
+  ligne=$(plan_de "$1"); [[ -n $ligne ]] || exit 0
+  IFS='|' read -r n h j p a l <<< "$ligne"
+  [[ $a == 1 ]] || exit 0
+  if (( p > 0 )); then
+    niri msg action spawn -- kitty --class minuteur --title "Verrouillage" "$MOI" _preavis "$l" "$p"
+  else
+    verrouiller
+  fi
+}
+
+# Fenêtre de préavis : compte à rebours, puis verrouillage ; Q = reporter / annuler.
+preavis() {
+  local libelle=$1 min=$2 choix
+  notifier -u normal "Verrouillage dans $min min" "$libelle"
+  while :; do
+    termdown "$(( min * U ))" -T "Verrouillage : $libelle" -t "Verrouillage" -q 2 -B -c 10
+    (( $? == 0 )) && { verrouiller; return; }
+    choix=$(printf '%s\n' "Reporter de 5 min" "Reporter de 10 min" "Reporter de 15 min" \
+              "Verrouiller maintenant" "Annuler pour cette fois" \
+            | fzf --prompt "Verrouillage ❯ " --header "$libelle" --reverse --no-info --height 100%)
+    case $choix in
+      "Reporter de "*)          min=${choix#Reporter de }; min=${min% min}
+                                notifier "Verrouillage reporté" "$libelle : dans $min min" ;;
+      "Verrouiller maintenant") verrouiller; return ;;
+      *)                        notifier "Verrouillage annulé" "$libelle (pour cette fois)"; return ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------- sessions
+session_en_cours() { systemctl --user is-active --quiet verrou-session; }
+
+lancer_session() {   # T P N
+  local t=${1:-50} p=${2:-10} n=${3:-3}
+  [[ $t =~ ^[0-9]+$ && $p =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]] || { erreur "session : T P N en nombres"; return 1; }
+  session_en_cours && { erreur "une session tourne déjà (verrou stop pour l'arrêter)"; return 1; }
+  systemd-run --user --unit=verrou-session --collect --quiet \
+    --setenv=VERROU_UNITE="$U" --setenv=VERROU_SIMULER="$SIMULER" "$MOI" _session "$t" "$p" "$n" \
+    && echo "Session lancée : $t min de travail / $p min de pause, $n fois."
+}
+
+# Une phase chronométrée, visible dans waybar (module des minuteurs).
+phase() {   # LIBELLÉ SECONDES [avertir 1 min avant : 1]
+  local fin=$(( EPOCHSECONDS + $2 )) reste
+  printf '%s\n' "$1" > "$MINUT/$$.libelle"
+  while reste=$(( fin - EPOCHSECONDS )); (( reste > 0 )); do
+    printf '%s\n' "$reste" > "$MINUT/$$.restant"
+    [[ ${3:-0} == 1 && $reste == 60 ]] && notifier -u normal "Pause dans 1 min" "L'écran va se verrouiller"
+    sleep 1
+  done
+}
+
+session() {   # T P N (tourne sous systemd-run)
+  local t=$1 p=$2 n=$3 i
+  trap 'rm -f "$MINUT/$$".* "$ETAT/pause"' EXIT
+  for (( i = 1; i <= n; i++ )); do
+    phase "Travail $i/$n" $(( t * U )) 1
+    notifier -u normal "Pause $i/$n" "$p min : l'écran se verrouille"
+    printf '%s|%s\n' $(( EPOCHSECONDS + p * U )) "Pause $i/$n" > "$ETAT/pause"
+    verrouiller
+    phase "Pause $i/$n" $(( p * U ))
+    rm -f "$ETAT/pause"
+    if (( i < n )); then notifier -u normal "Pause terminée" "Travail $(( i + 1 ))/$n"
+    else notifier -u normal "Session terminée" "$n cycles de $t min"; fi
+  done
+}
+
+etat() {
+  if [[ -f $OFF ]]; then echo "Verrouillages programmés : DÉSACTIVÉS (verrou on)"; else echo "Verrouillages programmés : actifs"; fi
+  lister
+  echo
+  systemctl --user list-timers 'verrou-plan@*' --no-pager 2>/dev/null | head -n -2
+  if session_en_cours; then echo "Session en cours."; else echo "Pas de session en cours."; fi
+}
+
+# ------------------------------------------------------------- interactif
+lire() {   # QUESTION DÉFAUT → réponse (édition de la valeur par défaut)
+  local r; read -r -e -p "$1 : " -i "$2" r; printf '%s' "$r"
+}
+
+choisir_jours() {
+  local c
+  c=$(printf '%s\n' tous semaine weekend "personnalisé" \
+      | fzf --prompt "Jours ❯ " --reverse --no-info --height 40%) || return 1
+  [[ $c == personnalisé ]] && c=$(lire "Jours (ex. lun,mer,ven)" "lun,mar,mer,jeu,ven")
+  printf '%s' "$c"
+}
+
+editer_plan() {   # [NOM existant]
+  local n h j p a l ligne
+  if [[ -n ${1:-} ]]; then ligne=$(plan_de "$1"); IFS='|' read -r n h j p a l <<< "$ligne"
+  else n=""; h="23:30"; j="tous"; p=5; a=1; l=""; fi
+  [[ -z ${1:-} ]] && n=$(lire "Nom (minuscules, chiffres, tirets)" "coucher")
+  h=$(lire "Heure du verrouillage (HH:MM)" "$h")
+  echo "Jours (actuellement : $j)"; j=$(choisir_jours) || return
+  p=$(lire "Préavis en minutes (0 = aucun)" "$p")
+  l=$(lire "Libellé" "${l:-Verrouillage $n}")
+  ecrire_plan "$n" "$h" "$j" "$p" "$a" "$l" && echo "Enregistré." && sleep 1
+}
+
+menu_plan() {
+  local nom=$1 ligne n h j p a l c
+  ligne=$(plan_de "$nom"); IFS='|' read -r n h j p a l <<< "$ligne"
+  c=$(printf '%s\n' "$([[ $a == 1 ]] && echo Désactiver || echo Activer)" Modifier \
+        "Tester le préavis (10 s, sans verrouiller)" Supprimer Retour \
+      | fzf --prompt "$nom ❯ " --header "$h  $j  préavis $p min  $l" --reverse --no-info --height 100%)
+  case $c in
+    Désactiver) changer_actif "$nom" 0 ;;
+    Activer)    changer_actif "$nom" 1 ;;
+    Modifier)   editer_plan "$nom" ;;
+    Supprimer)  read -r -p "Supprimer « $nom » ? (o/N) " c; [[ $c == [oO] ]] && supprimer "$nom" ;;
+    Tester*)    VERROU_UNITE=1 VERROU_SIMULER=1 "$MOI" _preavis "$l (test)" 10 ;;
+  esac
+}
+
+menu_sessions() {
+  local c nom t p n
+  c=$( { lire_sessions; printf '%s\n' "+ Nouvelle session" "+ Enregistrer une session" "Retour"; } \
+       | fzf --prompt "Session ❯ " --header "travail / pause × cycles" --reverse --no-info --height 100%)
+  case $c in
+    "+ Nouvelle session")
+      t=$(lire "Travail (min)" 50); p=$(lire "Pause (min)" 10); n=$(lire "Cycles" 3)
+      lancer_session "$t" "$p" "$n"; sleep 2 ;;
+    "+ Enregistrer une session")
+      nom=$(lire "Nom de la session" "Ma session"); t=$(lire "Travail (min)" 50)
+      p=$(lire "Pause (min)" 10); n=$(lire "Cycles" 3)
+      printf '%s|%s|%s|%s\n' "$nom" "$t" "$p" "$n" >> "$SESS"; echo "Enregistrée."; sleep 1 ;;
+    ""|Retour) ;;
+    *) nom=${c%%  *}
+       IFS='|' read -r _ t p n < <(grep -m1 -F "$nom|" "$SESS")
+       lancer_session "$t" "$p" "$n"; sleep 2 ;;
+  esac
+}
+lire_sessions() { grep -vE '^[[:space:]]*(#|$)' "$SESS" | awk -F'|' '{printf "%s  (%s / %s min × %s)\n", $1, $2, $3, $4}'; }
+
+interactif() {
+  local c nom
+  while :; do
+    c=$( { lister | grep '^\['
+           printf '%s\n' "+ Ajouter un verrouillage programmé" "> Lancer une session (pomodoro)"
+           session_en_cours && echo "x Arrêter la session en cours"
+           if [[ -f $OFF ]]; then echo "o Tout réactiver"; else echo "o Tout désactiver"; fi
+           printf '%s\n' "? État" "Quitter"; } \
+         | fzf --prompt "verrou ❯ " --header "Entrée : choisir · Échap : quitter" --reverse --no-info --height 100%) || return 0
+    case $c in
+      "["*)                      nom=${c:4}; nom=${nom%% *}; menu_plan "$nom" ;;   # « [x] nom … »
+      "+ Ajouter"*)              editer_plan ;;
+      "> Lancer"*)               menu_sessions ;;
+      "x Arrêter"*)              systemctl --user stop verrou-session ;;
+      "o Tout réactiver")        rm -f "$OFF" ;;
+      "o Tout désactiver")       : > "$OFF" ;;
+      "? État")                  clear; etat; read -r -p "Entrée pour revenir " _ ;;
+      *)                         return 0 ;;
+    esac
+  done
+}
+
+case "${1:-}" in
+  "")                 interactif ;;
+  -h | --help)        aide ;;
+  liste)              lister ;;
+  ajouter)            shift; [[ $# -ge 2 ]] || { aide; exit 1; }
+                      ecrire_plan "$1" "$2" "${3:-tous}" "${4:-5}" 1 "${5:-}" && lister ;;
+  activer)            changer_actif "${2:?nom}" 1 ;;
+  desactiver)         changer_actif "${2:?nom}" 0 ;;
+  supprimer)          supprimer "${2:?nom}" ;;
+  off)                : > "$OFF"; echo "Verrouillages programmés désactivés (verrou on pour réactiver)." ;;
+  on)                 rm -f "$OFF"; echo "Verrouillages programmés réactivés." ;;
+  appliquer)          appliquer ;;
+  session)            shift; lancer_session "$@" ;;
+  sessions)           lire_sessions ;;
+  stop)               systemctl --user stop verrou-session 2>/dev/null; echo "Session arrêtée." ;;
+  etat)               etat ;;
+  _declencher)        declencher "${2:?}" ;;
+  _preavis)           preavis "${2:?}" "${3:?}" ;;
+  _session)           session "${2:?}" "${3:?}" "${4:?}" ;;
+  *)                  aide; exit 1 ;;
+esac

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# phrase-verrou — phrase animée (effet machine à écrire) pour hyprlock. Créé le 01/12/2026.
+# hyprlock l'appelle toutes les 100 ms (label « text = cmd[update:100] … ») :
+#  - une nouvelle phrase toutes les 9 s, tapée lettre par lettre, curseur qui clignote ;
+#  - l'ordre change à chaque verrouillage (point de départ tiré du PID de hyprlock),
+#    puis les phrases défilent sans répétition jusqu'à avoir toutes été vues.
+# Phrases : ~/.config/hypr/phrases-verrou.txt (une par ligne, # = commentaire, {user} = ton nom).
+# Aperçu dans un terminal : phrase-verrou --demo
+# Uniquement des fonctions internes de bash (aucun processus lancé) : appel très léger.
+
+# bash ≥ 5.2 : sans ça, « & » dans un remplacement ${x//a/b} vaut le motif trouvé.
+shopt -u patsub_replacement 2>/dev/null
+
+FICHIER=${PHRASES_VERROU:-$HOME/.config/hypr/phrases-verrou.txt}
+CYCLE=9000     # durée d'une phrase (ms)
+LETTRE=45      # vitesse de frappe (ms par caractère)
+
+PHRASES=()
+if [[ -r $FICHIER ]]; then
+  while IFS= read -r l || [[ -n $l ]]; do
+    [[ $l =~ ^[[:space:]]*(#|$) ]] && continue
+    PHRASES+=("$l")
+  done < "$FICHIER"
+fi
+(( ${#PHRASES[@]} )) || PHRASES=("{user} left the game.")
+
+# Graine stable pendant un verrouillage : le PID de hyprlock (parent direct, ou grand-parent via sh).
+graine=$PPID
+if [[ -r /proc/$PPID/comm ]]; then
+  read -r nom < "/proc/$PPID/comm"
+  if [[ $nom != hyprlock && -r /proc/$PPID/stat ]]; then
+    read -r -a st < "/proc/$PPID/stat"; graine=${st[3]}
+  fi
+fi
+
+afficher() {   # $1 = temps en ms
+  local ms=$1 n=${#PHRASES[@]} i el p k curseur
+  i=$(( (ms / CYCLE + graine) % n ))
+  el=$(( ms % CYCLE ))
+  p=${PHRASES[i]//\{user\}/$USER}
+  p=${p//&/&amp;}; p=${p//</&lt;}; p=${p//>/&gt;}
+  k=$(( el / LETTRE ))
+  if (( k < ${#p} )); then curseur='▌'
+  elif (( (el / 500) % 2 )); then curseur='▌'
+  else curseur=' '; fi
+  printf '<i>%s%s</i>\n' "${p:0:k}" "$curseur"
+}
+
+maintenant() { local t=${EPOCHREALTIME/[.,]/}; echo $(( t / 1000 )); }
+
+if [[ ${1:-} == --demo ]]; then
+  graine=$RANDOM
+  fin=$(( $(maintenant) + 20000 ))
+  while (( $(maintenant) < fin )); do
+    ligne=$(afficher "$(maintenant)"); ligne=${ligne#<i>}; ligne=${ligne%</i>}
+    printf '\r\033[K%s' "$ligne"; sleep 0.05
+  done
+  printf '\n'
+else
+  t=${EPOCHREALTIME/[.,]/}     # microsecondes, sans sous-shell
+  afficher $(( t / 1000 ))
+fi

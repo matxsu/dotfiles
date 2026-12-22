@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# minuteur — minuteurs en gros chiffres (termdown). Créé le 01/12/2026.
+# Usage :
+#   minuteur 10m [message]          compte à rebours (25 = 25 min, 90s, 10m, 1h30m, "1h 5m")
+#   minuteur 18:00 [message]        compte à rebours jusqu'à une heure
+#   minuteur pomodoro [T] [P] [N]   travail T min / pause P min, longue pause (15 min)
+#                                   tous les N cycles ; défaut 25 5 4 ; tourne jusqu'à Q
+#   minuteur chrono                 chronomètre (L = tour)
+#   minuteur horloge                grosse horloge
+#   minuteur menu                   menu fuzzel (Mod+Alt+M, ou clic sur waybar)
+#   minuteur liste | stop           minuteurs en cours / tout arrêter
+#   minuteur ici <…>                même chose dans le terminal courant
+# Alias zsh : mt (= minuteur), pomo, chrono, horloge.
+# Touches termdown : Espace pause, + / - ±10 s, R remise à zéro, E heure de fin, Q quitter.
+# Fin d'un compte à rebours : notification (même en « ne pas déranger ») et son si
+# sound-theme-freedesktop est installé. Le temps restant s'affiche dans waybar.
+
+set -uo pipefail
+ACTIFS="${XDG_STATE_HOME:-$HOME/.local/state}/minuteur"
+mkdir -p "$ACTIFS"
+MOI=$(readlink -f "$0")
+I_MINUT=$'\U000F13AB' I_HORLOGE=$'\U000F0150' I_POMO=$'\U000F051B' I_STOP=$'\U000F04DB'
+
+aide() { sed -n '2,17p' "$MOI" | sed 's/^# \{0,1\}//'; }
+
+# « 25 » seul = 25 minutes (termdown compterait des secondes).
+duree() { [[ $1 =~ ^[0-9]+$ ]] && echo "${1}m" || echo "$1"; }
+
+son() {
+  local f
+  for f in /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga \
+           /usr/share/sounds/freedesktop/stereo/complete.oga; do
+    [[ -f $f ]] && { pw-play "$f" >/dev/null 2>&1 & return; }
+  done
+}
+
+# notifier URGENCE TITRE MESSAGE
+notifier() { notify-send -a minuteur -u "$1" "$2" "$3"; son; }
+
+# compte TEMPS LIBELLE TEXTE_FIN : 0 si le compte est allé au bout, 1 si annulé (Q).
+compte() {
+  printf '%s\n' "$2" > "$ACTIFS/$$.libelle"
+  termdown "$1" -T "$2" -t "$3" -q 3 -B -b -c 10 -o "$ACTIFS/$$.restant"
+  local rc=$?
+  rm -f "$ACTIFS/$$.libelle" "$ACTIFS/$$.restant"
+  return $rc
+}
+
+compte_a_rebours() {   # TEMPS [message]
+  local t msg
+  t=$(duree "$1"); shift
+  msg=${*:-Minuteur $t}
+  compte "$t" "$msg" "Termine" && notifier critical "Minuteur terminé" "$msg"
+}
+
+pomodoro() {
+  local travail=${1:-25} pause=${2:-5} cycles=${3:-4} longue=15 i
+  for (( i = 1; ; i++ )); do
+    compte "${travail}m" "Pomodoro $i : travail" "Pause" || return 0
+    if (( i % cycles == 0 )); then
+      notifier normal "Pomodoro" "Travail $i terminé : longue pause de $longue min"
+      compte "${longue}m" "Longue pause" "Au travail" || return 0
+    else
+      notifier normal "Pomodoro" "Travail $i terminé : pause de $pause min"
+      compte "${pause}m" "Pause $i" "Au travail" || return 0
+    fi
+    notifier normal "Pomodoro" "Pause terminée : travail $(( i + 1 ))"
+  done
+}
+
+chrono() {
+  printf '%s\n' "Chrono" > "$ACTIFS/$$.libelle"
+  termdown -T "Chrono" -o "$ACTIFS/$$.restant"
+  rm -f "$ACTIFS/$$.libelle" "$ACTIFS/$$.restant"
+}
+
+horloge() { termdown -z -T "$(date '+%A %d %B')"; }
+
+# Exécute la commande ici même (dans le terminal courant).
+ici() {
+  case "${1:-}" in
+    pomodoro|pomo) shift; pomodoro "$@" ;;
+    chrono)        chrono ;;
+    horloge)       horloge ;;
+    "")            aide; return 1 ;;
+    *)             compte_a_rebours "$@" ;;
+  esac
+}
+
+# Relance la commande dans une petite fenêtre flottante (règle app-id « minuteur »).
+fenetre() { setsid -f kitty --class minuteur --title "Minuteur" "$MOI" ici "$@" >/dev/null 2>&1; }
+
+# Texte pour waybar : minuteurs en cours avec temps restant (ou écoulé pour le chrono).
+waybar_module() {
+  local f pid s lib txt=""
+  for f in "$ACTIFS"/*.libelle; do
+    [[ -e $f ]] || continue
+    pid=${f##*/}; pid=${pid%.libelle}
+    kill -0 "$pid" 2>/dev/null || { rm -f "$ACTIFS/$pid".*; continue; }
+    s=$(head -1 "$ACTIFS/$pid.restant" 2>/dev/null)
+    [[ $s =~ ^[0-9]+$ ]] || continue
+    lib=$(head -1 "$f")
+    if (( s >= 3600 )); then
+      txt+=$(printf '%s %s %d:%02d:%02d  ' "$I_MINUT" "$lib" $((s / 3600)) $((s % 3600 / 60)) $((s % 60)))
+    else
+      txt+=$(printf '%s %s %02d:%02d  ' "$I_MINUT" "$lib" $((s / 60)) $((s % 60)))
+    fi
+  done
+  printf '%s\n' "${txt%  }"
+}
+
+liste() {
+  local f pid
+  for f in "$ACTIFS"/*.libelle; do
+    [[ -e $f ]] || continue
+    pid=${f##*/}; pid=${pid%.libelle}
+    kill -0 "$pid" 2>/dev/null && printf '%s  (pid %s, reste %ss)\n' "$(head -1 "$f")" "$pid" "$(head -1 "$ACTIFS/$pid.restant" 2>/dev/null)"
+  done
+}
+
+stop() {
+  local f pid
+  for f in "$ACTIFS"/*.libelle; do
+    [[ -e $f ]] || continue
+    pid=${f##*/}; pid=${pid%.libelle}
+    pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null
+    rm -f "$ACTIFS/$pid".*
+  done
+}
+
+saisir() { fuzzel --dmenu --prompt-only "$1 ❯ " --placeholder "$2" --width 40 < /dev/null 2>/dev/null; }
+
+menu() {
+  local c t
+  c=$(printf '%s  %s\n' "$I_MINUT" "5 min" "$I_MINUT" "10 min" "$I_MINUT" "25 min" "$I_MINUT" "Autre durée" \
+        "$I_HORLOGE" "Jusqu'à une heure" "$I_POMO" "Pomodoro 25/5" "$I_POMO" "Chronomètre" \
+        "$I_HORLOGE" "Horloge" "$I_STOP" "Tout arrêter" \
+      | fuzzel --dmenu --prompt "Minuteurs ❯ " --lines 9 --width 32 2>/dev/null | sed 's/^[^ ]*  //')
+  case $c in
+    "5 min")  fenetre 5m "Minuteur 5 min" ;;
+    "10 min") fenetre 10m "Minuteur 10 min" ;;
+    "25 min") fenetre 25m "Minuteur 25 min" ;;
+    "Autre durée")
+      t=$(saisir "Durée" "ex. 45m, 1h30m, 90s — puis un message"); [[ -n $t ]] && fenetre $t ;;
+    "Jusqu'à une heure")
+      t=$(saisir "Jusqu'à" "ex. 18:00 fin de journée"); [[ -n $t ]] && fenetre $t ;;
+    "Pomodoro 25/5") fenetre pomodoro ;;
+    Chronomètre)     fenetre chrono ;;
+    Horloge)         fenetre horloge ;;
+    "Tout arrêter")  stop ;;
+  esac
+}
+
+case "${1:-}" in
+  "" | -h | --help) aide ;;
+  ici)              shift; ici "$@" ;;
+  menu)             menu ;;
+  liste)            liste ;;
+  stop)             stop ;;
+  _waybar)          waybar_module ;;
+  pomodoro | pomo)  shift; fenetre pomodoro "$@" ;;
+  chrono | horloge) fenetre "$1" ;;
+  *)                fenetre "$@" ;;
+esac

@@ -1,0 +1,18 @@
+# Généré par `theme` (thème : {{NOM}}) — ne pas éditer.
+# Modèle : ~/.config/themes/modeles/fuzzel
+# Ligne choisie : fond « surface », texte normal en gras (use-bold dans fuzzel.ini),
+# lettres trouvées en accent. L'accent seul sur la surface descend à 2,5:1 dans
+# certains thèmes (Rosé Pine Dawn) : il ne sert qu'aux lettres trouvées et au cadre.
+[colors]
+background={{bg.x}}f2
+text={{fg.x}}ff
+message={{muted.x}}ff
+prompt={{accent.x}}ff
+placeholder={{muted.x}}ff
+input={{fg.x}}ff
+match={{accent.x}}ff
+selection={{surface.x}}ff
+selection-text={{fg.x}}ff
+selection-match={{accent.x}}ff
+counter={{muted.x}}ff
+border={{accent.x}}ff

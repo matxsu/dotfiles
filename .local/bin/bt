@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# bt — menu Bluetooth fuzzel (bluetoothctl). Créé le 02/12/2026.
+# Usage :
+#   bt                menu : appareils appairés (connexion, batterie), recherche, bascule
+#   bt rechercher     recherche d'appareils puis appairage + confiance + connexion
+#   bt profil         profil audio du casque connecté (musique A2DP / appels HFP)
+#   bt appels         bascule rapide musique <-> appels (micro) sur le casque connecté
+#   bt batterie       batterie des appareils connectés (texte, pour le terminal)
+#   bt bascule        allumer / éteindre le Bluetooth
+#   bt aide           cette aide
+# Appairage « sans saisie » (casques, souris, enceintes) ; si l'appareil exige un code
+# (certains claviers), bluetui s'ouvre pour terminer. Clic droit sur waybar : bluetui.
+# Batterie : exposée par BlueZ pour les appareils BLE et, via PipeWire, pour les casques
+# qui la publient (BlueZ 5.88 : pas besoin des fonctions expérimentales).
+
+set -uo pipefail
+MOI=$(readlink -f "$0")
+
+# Icônes Nerd Font (codes Unicode, pour ne pas dépendre de l'éditeur).
+I_BT=$'\U000F00AF'      I_BT_OFF=$'\U000F00B2'  I_SCAN=$'\U000F0349'    I_TUI=$'\U000F0493'
+I_CASQUE=$'\U000F02CB'  I_HP=$'\U000F04C3'      I_SOURIS=$'\U000F037D'  I_CLAVIER=$'\U000F030C'
+I_MANETTE=$'\U000F0296' I_TEL=$'\U000F011C'     I_PC=$'\U000F0322'      I_LIEN=$'\U000F0337'
+I_COUPE=$'\U000F0338'   I_SUPPR=$'\U000F01B4'   I_CONFIANCE=$'\U000F0565' I_MUSIQUE=$'\U000F075A'
+I_MICRO=$'\U000F036C'   I_OUI=$'\U000F012C'     I_NON=$'\U000F0156'
+
+aide() { sed -n '2,14p' "$MOI" | sed 's/^# \{0,1\}//'; }
+
+# Une entrée de menu : « icône  Libellé ».
+ligne() { printf '%s  %s\n' "$1" "$2"; }
+
+# fuzzel en mode menu, hauteur ajustée au nombre d'entrées (12 max).
+# _fuzzel INVITE LARGEUR [options fuzzel…]
+_fuzzel() {
+  local entrees n
+  entrees=$(cat)
+  n=$(grep -c . <<< "$entrees"); (( n > 12 )) && n=12; (( n < 1 )) && n=1
+  fuzzel --dmenu --prompt "$1 ❯ " --lines "$n" --width "$2" "${@:3}" <<< "$entrees" 2>/dev/null
+}
+# Entrées avec icône → renvoie le libellé seul.
+choisir() { _fuzzel "$1" 44 "${@:2}" | sed 's/^[^ ]*  //'; }
+# Listes au texte libre (noms d'appareils) → index (0…) de l'entrée, rien si Échap.
+choisir_index() { _fuzzel "$1" 56 --index --only-match "${@:2}"; }
+# confirmer QUESTION [DÉTAIL] : vrai si « Oui ».
+confirmer() {
+  local opt=()
+  [[ -n ${2:-} ]] && opt=(--mesg "$2")
+  [[ $({ ligne "$I_OUI" Oui; ligne "$I_NON" Non; } | choisir "$1" "${opt[@]}") == Oui ]]
+}
+
+note() { notify-send -a bureau -t 3500 "$1" "$2"; }
+# Outil en terminal dans une fenêtre flottante (règle app-id « tui-float » dans bureau.kdl).
+tui() { setsid -f kitty --class tui-float "$@" >/dev/null 2>&1; }
+
+ERREUR=""
+SCAN_PID=""
+# La recherche en arrière-plan s'arrête quand le script se termine, quoi qu'il arrive.
+trap '[[ -n $SCAN_PID ]] && kill "$SCAN_PID" 2>/dev/null' EXIT
+
+alimente() { bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; }
+
+# bt_cmd ARGS… : lance bluetoothctl (25 s max), vrai si la sortie annonce un succès.
+bt_cmd() {
+  local sortie
+  sortie=$(timeout 25 bluetoothctl "$@" 2>&1)
+  if grep -qiE 'successful|succeeded|AlreadyConnected|has been removed' <<< "$sortie"; then
+    return 0
+  fi
+  ERREUR=$(grep -iE 'fail|error|not available|not ready' <<< "$sortie" | tail -1)
+  ERREUR=${ERREUR##*org.bluez.Error.}
+  return 1
+}
+
+# lire_app MAC : remplit NOM ICONE CONNECTE CONFIANCE BATTERIE.
+lire_app() {
+  local l
+  NOM=$1 ICONE="" CONNECTE=no CONFIANCE=no BATTERIE=""
+  while IFS= read -r l; do
+    l=${l#"${l%%[![:space:]]*}"}   # retire l'indentation
+    case $l in
+      "Alias: "*)              NOM=${l#Alias: } ;;
+      "Icon: "*)               ICONE=${l#Icon: } ;;
+      "Connected: "*)          CONNECTE=${l#Connected: } ;;
+      "Trusted: "*)            CONFIANCE=${l#Trusted: } ;;
+      "Battery Percentage: "*) BATTERIE=${l##*(}; BATTERIE=${BATTERIE%)} ;;
+    esac
+  done < <(bluetoothctl info "$1" 2>/dev/null)
+}
+
+icone_app() {
+  case $1 in
+    audio-headset|audio-headphones) printf '%s' "$I_CASQUE" ;;
+    audio-card|audio-speaker*)      printf '%s' "$I_HP" ;;
+    input-mouse|input-tablet)       printf '%s' "$I_SOURIS" ;;
+    input-keyboard)                 printf '%s' "$I_CLAVIER" ;;
+    input-gaming)                   printf '%s' "$I_MANETTE" ;;
+    phone)                          printf '%s' "$I_TEL" ;;
+    computer)                       printf '%s' "$I_PC" ;;
+    *)                              printf '%s' "$I_BT" ;;
+  esac
+}
+
+# Cartes audio PipeWire des appareils Bluetooth : bluez_card.AA_BB_CC_DD_EE_FF.
+cartes_bt() { pactl list cards short 2>/dev/null | awk '$2 ~ /^bluez_card\./ {print $2}'; }
+carte_de()  { cartes_bt | grep -xF "bluez_card.${1//:/_}"; }
+mac_de()    { local m=${1#bluez_card.}; printf '%s' "${m//_/:}"; }
+
+# Profil disponible le plus prioritaire commençant par PRÉFIXE : meilleur_profil CARTE PRÉFIXE
+meilleur_profil() {
+  pactl -f json list cards 2>/dev/null | jq -r --arg c "$1" --arg p "$2" '
+    .[] | select(.name == $c) | [.profiles | to_entries[]
+      | select(.value.available and (.key | startswith($p)))]
+    | max_by(.value.priority) | .key // empty'
+}
+profil_actif() {
+  pactl -f json list cards 2>/dev/null | jq -r --arg c "$1" '.[] | select(.name == $c) | .active_profile'
+}
+
+connecter() {
+  lire_app "$1"
+  note "Bluetooth" "Connexion à $NOM…"
+  if bt_cmd connect "$1"; then note "Bluetooth" "$NOM connecté"
+  else note "Bluetooth : échec" "$NOM : ${ERREUR:-connexion impossible (allumé, à portée ?)}"; fi
+}
+
+# Recherche 10 s, liste des appareils nommés non appairés, puis appairage du choix.
+rechercher() {
+  local mac nom idx
+  local -a macs=() entrees=() opt=()
+  local -A appaire=()
+  if ! alimente; then bascule || return 1; fi
+  note "Bluetooth" "Recherche des appareils à proximité (10 s)…"
+  [[ -n $SCAN_PID ]] && kill "$SCAN_PID" 2>/dev/null
+  bluetoothctl --timeout 120 scan on >/dev/null 2>&1 &
+  SCAN_PID=$!
+  sleep 10
+
+  while read -r _ mac _; do appaire[$mac]=1; done < <(bluetoothctl devices Paired 2>/dev/null)
+  while read -r _ mac nom; do
+    [[ -n ${appaire[$mac]:-} ]] && continue
+    # Appareils sans nom (adresse seule) : ignorés, ils encombrent la liste.
+    [[ -z $nom || $nom == "${mac//:/-}" ]] && continue
+    lire_app "$mac"
+    macs+=("$mac"); entrees+=("$(ligne "$(icone_app "$ICONE")" "$nom")")
+  done < <(bluetoothctl devices 2>/dev/null)
+
+  (( ${#macs[@]} )) || opt=(--mesg "Aucun appareil trouvé : est-il en mode appairage ?")
+  entrees+=("$(ligne "$I_SCAN" "Rechercher encore")")
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Appairer" "${opt[@]}")
+  [[ -n $idx ]] || return
+  if (( idx == ${#macs[@]} )); then rechercher; return; fi
+
+  mac=${macs[idx]}
+  lire_app "$mac"
+  note "Bluetooth" "Appairage de $NOM…"
+  if bt_cmd --agent NoInputNoOutput pair "$mac"; then
+    bluetoothctl trust "$mac" >/dev/null 2>&1
+    kill "$SCAN_PID" 2>/dev/null; SCAN_PID=""   # la recherche gêne parfois la connexion
+    if bt_cmd connect "$mac"; then note "Bluetooth" "$NOM appairé et connecté"
+    else note "Bluetooth" "$NOM appairé ; connexion à relancer depuis le menu"; fi
+  else
+    note "Bluetooth : appairage impossible" "${ERREUR:-code demandé ?} : ouverture de bluetui pour terminer"
+    kill "$SCAN_PID" 2>/dev/null; SCAN_PID=""
+    tui bluetui
+  fi
+}
+
+# profil [CARTE] : choisir le profil audio (A2DP, HFP…) d'un appareil connecté.
+profil() {
+  local carte=${1:-} actif cle desc lib ic idx c
+  local -a cartes=() cles=() entrees=()
+  if [[ -z $carte ]]; then
+    mapfile -t cartes < <(cartes_bt)
+    case ${#cartes[@]} in
+      0) note "Bluetooth" "Aucun appareil audio connecté"; return 1 ;;
+      1) carte=${cartes[0]} ;;
+      *) for c in "${cartes[@]}"; do lire_app "$(mac_de "$c")"; entrees+=("$(ligne "$I_CASQUE" "$NOM")"); done
+         idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Appareil audio")
+         [[ -n $idx ]] || return
+         carte=${cartes[idx]}; entrees=() ;;
+    esac
+  fi
+  lire_app "$(mac_de "$carte")"
+  actif=$(profil_actif "$carte")
+  while IFS=$'\t' read -r cle desc; do
+    case $cle in
+      a2dp*)                  lib="Musique, haute qualité (A2DP)"; ic=$I_MUSIQUE ;;
+      headset*|hfp*|hsp*)     lib="Appels avec micro (HFP)";       ic=$I_MICRO ;;
+      off)                    lib="Désactivé";                     ic=$I_COUPE ;;
+      *)                      lib=$cle;                            ic=$I_HP ;;
+    esac
+    [[ $cle == "$actif" ]] && ic=$I_OUI
+    cles+=("$cle"); entrees+=("$(ligne "$ic" "$lib  · $desc")")
+  done < <(pactl -f json list cards 2>/dev/null | jq -r --arg c "$carte" '
+             .[] | select(.name == $c) | .profiles | to_entries[]
+             | select(.value.available) | [.key, .value.description] | @tsv')
+  (( ${#cles[@]} )) || { note "Bluetooth" "Aucun profil disponible pour $NOM"; return 1; }
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Profil de $NOM")
+  [[ -n $idx ]] || return
+  if pactl set-card-profile "$carte" "${cles[idx]}" 2>/dev/null; then
+    note "Bluetooth" "$NOM : $(sed 's/^[^ ]*  //; s/  · .*//' <<< "${entrees[idx]}")"
+  else
+    note "Bluetooth : échec" "Profil ${cles[idx]} refusé"
+  fi
+}
+
+# Bascule musique (A2DP) <-> appels (HFP, micro actif) sur le premier casque connecté.
+appels() {
+  local carte actif cible
+  carte=$(cartes_bt | head -1)
+  [[ -n $carte ]] || { note "Bluetooth" "Aucun appareil audio connecté"; return 1; }
+  lire_app "$(mac_de "$carte")"
+  actif=$(profil_actif "$carte")
+  if [[ $actif == a2dp* ]]; then
+    cible=$(meilleur_profil "$carte" headset-head-unit)
+  else
+    cible=$(meilleur_profil "$carte" a2dp-sink)
+  fi
+  [[ -n $cible ]] || { note "Bluetooth" "$NOM : pas d'autre profil disponible"; return 1; }
+  if pactl set-card-profile "$carte" "$cible" 2>/dev/null; then
+    if [[ $cible == a2dp* ]]; then note "Bluetooth" "$NOM : musique (A2DP)"
+    else note "Bluetooth" "$NOM : appels avec micro (HFP)"; fi
+  else
+    note "Bluetooth : échec" "Profil $cible refusé"
+  fi
+}
+
+batterie() {
+  local mac n=0
+  while read -r _ mac _; do
+    lire_app "$mac"
+    if [[ -n $BATTERIE ]]; then printf '%-28s %s %%\n' "$NOM" "$BATTERIE"
+    else printf '%-28s %s\n' "$NOM" "batterie non exposée"; fi
+    n=$((n + 1))
+  done < <(bluetoothctl devices Connected 2>/dev/null)
+  (( n )) || echo "Aucun appareil connecté"
+}
+
+bascule() {
+  if alimente; then
+    if bt_cmd power off; then note "Bluetooth" "Éteint"; else note "Bluetooth : échec" "${ERREUR:-extinction impossible}"; fi
+  else
+    rfkill unblock bluetooth 2>/dev/null   # au cas où il serait bloqué (ACL utilisateur sur /dev/rfkill)
+    if bt_cmd power on; then note "Bluetooth" "Allumé"
+    else note "Bluetooth : échec" "${ERREUR:-allumage impossible}"; return 1; fi
+  fi
+}
+
+# action_app MAC : actions sur un appareil appairé.
+action_app() {
+  local mac=$1 c carte
+  local -a opt=()
+  lire_app "$mac"
+  carte=$(carte_de "$mac")
+  [[ -n $BATTERIE ]] && opt=(--mesg "Batterie : $BATTERIE %")
+  c=$({ if [[ $CONNECTE == yes ]]; then ligne "$I_COUPE" Déconnecter; else ligne "$I_LIEN" Connecter; fi
+        [[ -n $carte ]] && ligne "$I_MUSIQUE" "Profil audio"
+        if [[ $CONFIANCE == yes ]]; then ligne "$I_CONFIANCE" "Ne plus faire confiance"
+        else ligne "$I_CONFIANCE" "Faire confiance (reconnexion auto)"; fi
+        ligne "$I_SUPPR" Oublier; } | choisir "$NOM" "${opt[@]}")
+  case $c in
+    Connecter)    connecter "$mac" ;;
+    Déconnecter)  if bt_cmd disconnect "$mac"; then note "Bluetooth" "$NOM déconnecté"
+                  else note "Bluetooth : échec" "$NOM : ${ERREUR:-déconnexion impossible}"; fi ;;
+    "Profil audio") profil "$carte" ;;
+    "Ne plus faire confiance") bt_cmd untrust "$mac" && note "Bluetooth" "$NOM : plus de reconnexion auto" ;;
+    "Faire confiance"*)        bt_cmd trust "$mac" && note "Bluetooth" "$NOM : reconnexion auto" ;;
+    Oublier)
+      confirmer "Oublier $NOM ?" "Il faudra l'appairer à nouveau." \
+        && bt_cmd remove "$mac" && note "Bluetooth" "$NOM oublié" ;;
+  esac
+}
+
+menu_bt() {
+  local mac etat idx c
+  local -a cles=() entrees=() cles_b=() entrees_b=()
+  if ! alimente; then
+    c=$({ ligne "$I_BT" "Allumer le Bluetooth"; ligne "$I_TUI" "Avancé (bluetui)"; } | choisir "Bluetooth éteint")
+    case $c in
+      "Allumer le Bluetooth") bascule ;;
+      "Avancé (bluetui)")     tui bluetui ;;
+    esac
+    return
+  fi
+  # Appareils appairés : connectés d'abord.
+  while read -r _ mac _; do
+    lire_app "$mac"
+    etat=""
+    [[ $CONNECTE == yes ]] && etat="  · connecté"
+    [[ -n $BATTERIE ]] && etat+="  · batterie $BATTERIE %"
+    if [[ $CONNECTE == yes ]]; then
+      cles+=("app:$mac");   entrees+=("$(ligne "$(icone_app "$ICONE")" "$NOM$etat")")
+    else
+      cles_b+=("app:$mac"); entrees_b+=("$(ligne "$(icone_app "$ICONE")" "$NOM$etat")")
+    fi
+  done < <(bluetoothctl devices Paired 2>/dev/null)
+  cles+=("${cles_b[@]}"); entrees+=("${entrees_b[@]}")
+
+  cles+=(rechercher); entrees+=("$(ligne "$I_SCAN" "Rechercher un appareil")")
+  if [[ -n $(cartes_bt) ]]; then
+    cles+=(profil); entrees+=("$(ligne "$I_MUSIQUE" "Profil audio (musique / appels)")")
+  fi
+  cles+=(bascule tui)
+  entrees+=("$(ligne "$I_BT_OFF" "Éteindre le Bluetooth")" "$(ligne "$I_TUI" "Avancé (bluetui)")")
+
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index Bluetooth)
+  [[ -n $idx ]] || return
+  case ${cles[idx]} in
+    app:*)      action_app "${cles[idx]#app:}" ;;
+    rechercher) rechercher ;;
+    profil)     profil ;;
+    bascule)    bascule ;;
+    tui)        tui bluetui ;;
+  esac
+}
+
+case "${1:-}" in
+  "")             menu_bt ;;
+  rechercher)     rechercher ;;
+  profil)         profil ;;
+  appels)         appels ;;
+  batterie)       batterie ;;
+  bascule)        bascule ;;
+  aide|-h|--help) aide ;;
+  *)              aide >&2; exit 1 ;;
+esac

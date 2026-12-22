@@ -1,0 +1,11 @@
+/* Généré par `theme` (thème : Nuit) — ne pas éditer.
+   Modèle : ~/.config/themes/modeles/waybar.css ; utilisé par ~/.config/waybar/style.css */
+@define-color fond #000000;
+@define-color texte #ffffff;
+@define-color accent #3584e4;
+@define-color attenue #5e5c64;
+@define-color surface #241f31;
+@define-color secondaire #c0bfbc;
+@define-color urgent #c01c28;
+@define-color alerte #f5c211;
+@define-color succes #2ec27e;

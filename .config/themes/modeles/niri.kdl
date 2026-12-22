@@ -1,0 +1,33 @@
+// Généré par `theme` (thème : {{NOM}}) — ne pas éditer.
+// Modèle : ~/.config/themes/modeles/niri.kdl
+// Inclus après noctalia.kdl dans config.kdl : ces couleurs remplacent les siennes.
+layout {
+    focus-ring {
+        off
+    }
+    border {
+        width 3
+        active-color "{{accent}}"
+        inactive-color "{{surface}}"
+        urgent-color "{{urgent}}"
+    }
+    tab-indicator {
+        active-color "{{accent}}"
+        inactive-color "{{surface}}"
+        urgent-color "{{urgent}}"
+    }
+    insert-hint {
+        color "{{accent}}80"
+    }
+}
+
+recent-windows {
+    highlight {
+        active-color "{{accent}}"
+        urgent-color "{{urgent}}"
+    }
+}
+
+overview {
+    backdrop-color "{{bg}}"
+}

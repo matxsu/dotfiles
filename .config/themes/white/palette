@@ -1,0 +1,14 @@
+# Palette — White, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/white/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+# Écart : warn : yellow (pas de couleur chaude dans la palette).
+# Écart : ok : accent (pas de vert lisible).
+NOM="White"; MODE=light
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#ffffff"; fg="#000000"; accent="#6e6e6e"; accent2="#1a1a1a"
+muted="#808080"; surface="#c0c0c0"; urgent="#a55555"; warn="#4a4a4a"; ok="#6e6e6e"
+sel_bg="#c0c0c0"; sel_fg="#000000"; cursor="#000000"
+c0="#c0c0c0"; c1="#2a2a2a"; c2="#3a3a3a"; c3="#4a4a4a"; c4="#1a1a1a"; c5="#2e2e2e"; c6="#3e3e3e"; c7="#000000"
+c8="#808080"; c9="#2a2a2a"; c10="#3a3a3a"; c11="#4a4a4a"; c12="#1a1a1a"; c13="#2e2e2e"; c14="#3e3e3e"; c15="#000000"

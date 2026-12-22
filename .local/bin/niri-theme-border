@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Régénère ~/.config/niri/theme-border.kdl pour que la bordure des fenêtres niri
+# suive le thème Noctalia courant.
+#
+# Source de la couleur : l'accent que Noctalia écrit lui-même pour niri dans
+# noctalia.kdl (tab-indicator active-color) — c'est ce qui colle vraiment au
+# thème appliqué. Repli sur colors.json (mPrimary) si introuvable.
+# niri recharge automatiquement.
+set -euo pipefail
+
+NOCTA_KDL="$HOME/.config/niri/noctalia.kdl"
+COLORS="$HOME/.config/noctalia/colors.json"
+OUT="$HOME/.config/niri/theme-border.kdl"
+
+active=""
+if [[ -r $NOCTA_KDL ]]; then
+  active=$(grep -A3 'tab-indicator' "$NOCTA_KDL" | grep -oiE '#[0-9a-f]{6,8}' | head -1 || true)
+fi
+if [[ -z $active && -r $COLORS ]]; then
+  active=$(jq -r '.mPrimary // empty' "$COLORS" 2>/dev/null || true)
+fi
+active=${active:-#bfc2ff}
+
+inactive="#46464f"
+[[ -r $COLORS ]] && inactive=$(jq -r '.mOutline // "#46464f"' "$COLORS" 2>/dev/null || echo "#46464f")
+
+cat > "$OUT" <<EOF
+// Bordures niri adaptées au thème Noctalia — généré par \`niri-theme-border\`.
+// Inclus APRÈS noctalia.kdl pour réactiver la bordure que Noctalia désactive.
+// Ne pas éditer à la main : relancer \`niri-theme-border\` après un changement de palette.
+layout {
+    focus-ring {
+        off
+    }
+    border {
+        width 3
+        active-color "$active"
+        inactive-color "$inactive"
+    }
+}
+EOF
+
+echo "Bordure niri : active=$active inactive=$inactive"
+command -v niri >/dev/null && niri msg action load-config-file 2>/dev/null || true

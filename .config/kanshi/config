@@ -1,0 +1,23 @@
+# Profiles are tried top to bottom; the first one whose outputs are all
+# connected wins. Most specific (dock) profiles first, laptop-only last
+# as the fallback. Externals extend to the right of the laptop screen,
+# never mirrored.
+
+profile hdmi-dock {
+    output eDP-1 enable mode preferred position 0,0
+    output HDMI-A-1 enable mode preferred position 1920,0
+}
+
+profile dp-dock {
+    output eDP-1 enable mode preferred position 0,0
+    output DP-1 enable mode preferred position 1920,0
+}
+
+profile dp2-dock {
+    output eDP-1 enable mode preferred position 0,0
+    output DP-2 enable mode preferred position 1920,0
+}
+
+profile laptop {
+    output eDP-1 enable mode preferred position 0,0
+}

@@ -89,15 +89,7 @@ input {
    focus-follows-mouse
 }
 
-output "eDP-1" {
-
-    mode "1920x1080@60.001"
-    scale 1.00
-    transform "normal"
-    position x=0 y=0
-
-    variable-refresh-rate on-demand=true
-}
+// Outputs live in ./host.kdl, a symlink to ~/.config/dotfiles/hosts/<hostname>/niri.kdl.
 
 // Enable on-demand VRR when mpv displays on the output.
 window-rule {
@@ -269,8 +261,10 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-// Noctalia provides its own bar, so waybar is not started here (running both
-// would double up the panel).
+// 01/12/2026 : Noctalia remplacé par des outils séparés (mako, waybar, swayosd,
+// hypridle, awww…) lancés depuis ./bureau.kdl, inclus en fin de fichier.
+// Retour à Noctalia : décommenter `noctalia --daemon` ci-dessous et les deux
+// Alt+Tab plus bas, puis retirer l'include de bureau.kdl.
 
 // Noctalia ships two implementations: the legacy Quickshell/QML one
 // (noctalia-shell + noctalia-qs packages, launched via `qs -c noctalia-shell`)
@@ -279,20 +273,24 @@ layout {
 // running the old qs-based shell alongside it causes bus/socket conflicts
 // (e.g. dueling notification daemons). `noctalia msg ...` keybinds below talk
 // to the native daemon started here.
-spawn-sh-at-startup "noctalia --daemon"
-spawn-at-startup "kanshi"
+// spawn-sh-at-startup "noctalia --daemon"   // désactivé le 01/12/2026 (voir bureau.kdl)
 // SDDM auto-connecte la session (voir /etc/sddm.conf.d/autologin.conf) ;
 // hyprlock verrouille immédiatement pour servir d'écran de connexion.
 spawn-at-startup "hyprlock"
 spawn-sh-at-startup "pkill -9 wl-paste; /usr/bin/wl-paste --watch /usr/bin/cliphist store"
 spawn-sh-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 &"
-spawn-at-startup "xhost" "+local:root"
+// Seul root (et pas tout processus local) peut ouvrir des fenêtres X via XWayland (audit sécurité 02/12/2026).
+spawn-at-startup "xhost" "+si:localuser:root"
 
 environment {
   QT_QPA_PLATFORMTHEME "qt6ct"
     XCURSOR_THEME "capitaine-cursors"
     XCURSOR_SIZE "12"
     GTK_CURSOR_THEME "capitaine-cursors"
+    // Fenetres Java/Swing (Ghidra, Burp…) vides/invisibles sur niri sans ca
+    _JAVA_AWT_WM_NONREPARENTING "1"
+    // Fenetre Java blanche sous XWayland : pipeline logiciel + pas de double-buffer
+    _JAVA_OPTIONS "-Dsun.java2d.xrender=false -Dswing.bufferPerWindow=false"
 
 }
 
@@ -392,9 +390,10 @@ binds {
     Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
     Mod+S { spawn-sh "noctalia msg panel-toggle control-center"; }
     Mod+Comma { spawn-sh "noctalia msg settings-toggle"; }
-    Alt+Tab { spawn-sh "noctalia msg window-switcher"; }
-    // Omarchy: Alt+Shift+Tab cycles backward through windows.
-    Alt+Shift+Tab { spawn-sh "noctalia msg window-switcher"; }
+    // Alt+Tab / Alt+Shift+Tab : sélecteur intégré de niri (recent-windows), actif
+    // par défaut tant qu'aucun raccourci normal n'occupe ces touches.
+    // Alt+Tab { spawn-sh "noctalia msg window-switcher"; }
+    // Alt+Shift+Tab { spawn-sh "noctalia msg window-switcher"; }
 
 
 
@@ -459,19 +458,13 @@ binds {
     Mod+Shift+Return hotkey-overlay-title="Browser: Firefox" { spawn "firefox"; }
     Mod+Shift+Alt+B hotkey-overlay-title="Browser (private)" { spawn "firefox" "--private-window"; }
     Mod+Shift+F hotkey-overlay-title="File manager: Nautilus" { spawn "nautilus"; }
-    Mod+Shift+N hotkey-overlay-title="Neovim" { spawn "kitty" "nvim"; }
+    Mod+Shift+N hotkey-overlay-title="Vim" { spawn "kitty" "vim"; }
     Mod+Shift+D hotkey-overlay-title="Docker: LazyDocker" { spawn "kitty" "lazydocker"; }
     Mod+Shift+O hotkey-overlay-title="Obsidian" { spawn "obsidian"; }
     // Omarchy's Spotify/1Password/Signal/Typora/HEY/ChatGPT/etc. binds are skipped:
     // those apps aren't installed here. Add your own as they get installed, e.g.:
     // Mod+Shift+Alt+A hotkey-overlay-title="AI" { spawn "firefox" "--new-window" "https://claude.ai"; }
 
-    // niri has no native output mirroring (unlike Hyprland), so this toggles
-    // wl-mirror instead: mirrors eDP-1 (laptop panel) fullscreen onto the
-    // HDMI-A-1 projector. Re-press to stop mirroring.
-    Mod+Shift+M hotkey-overlay-title="Toggle screen mirror to projector" {
-        spawn-sh "pgrep -x wl-mirror >/dev/null && pkill -x wl-mirror || wl-mirror --fullscreen-output HDMI-A-1 eDP-1 &";
-    }
 
     // Notifications (Omarchy Super+, family) -> Noctalia notification actions.
     // Bare Mod+Comma is already Noctalia's settings-toggle above, so "dismiss
@@ -486,11 +479,10 @@ binds {
     // caffeine (idle/sleep prevention) moved to Mod+Alt+I instead.
     Mod+Alt+I hotkey-overlay-title="Toggle idle/sleep prevention" { spawn-sh "noctalia msg caffeine-toggle"; }
     Mod+Ctrl+N hotkey-overlay-title="Toggle nightlight" { spawn-sh "noctalia msg nightlight-toggle"; }
-    Mod+Ctrl+Delete hotkey-overlay-title="Toggle laptop display" { spawn-sh "~/.config/niri/scripts/toggle-laptop-display.sh"; }
     Mod+Ctrl+O hotkey-overlay-title="Display layout (wdisplays)" { spawn "wdisplays"; }
     // Monitor mirroring has no niri equivalent yet (niri doesn't support true
     // output mirroring the way Hyprland does) -- Omarchy's Super+Ctrl+Alt+Delete
-    // is intentionally not bound.
+    // is not bound; use Mod+Shift+M (wl-mirror toggle, above) instead.
 
     // Clipboard manager, via Noctalia's own clipboard history panel.
     Mod+Ctrl+V hotkey-overlay-title="Clipboard manager" { spawn-sh "noctalia msg panel-toggle clipboard"; }
@@ -833,3 +825,10 @@ include "./noctalia.kdl"
 // Régénéré par `niri-theme-border` depuis la palette Noctalia (colors.json).
 include "./theme-border.kdl"
 
+// Bureau sans Noctalia (01/12/2026) : démarrages, règles et raccourcis.
+// EN DERNIER : ses raccourcis remplacent ceux définis plus haut (mêmes touches).
+include optional=true "./bureau.kdl"
+
+// Réglages propres à la machine (écrans, raccourcis du portable, règles de jeu).
+// Lien créé par ~/.config/dotfiles/setup.sh.
+include optional=true "./host.kdl"

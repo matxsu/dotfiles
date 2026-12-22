@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Lanceur OnAir — se place dans le dossier de build puis démarre la GUI.
+# Si une mise à jour système a retiré une bibliothèque dont dect2 dépend
+# (ex. SoapySDR 0.8 -> 0.9), dect2 est recompilé automatiquement avant le lancement.
+BUILD="$HOME/src/onair-clone/build"
+cd "$BUILD" || { echo "Dossier de build introuvable : $BUILD"; exit 1; }
+
+if [ ! -x ./dect2 ] || ldd ./dect2 2>/dev/null | grep -q 'not found'; then
+    echo "dect2 doit être recompilé (bibliothèque manquante après une mise à jour ?) :"
+    ldd ./dect2 2>/dev/null | grep 'not found'
+    echo "Recompilation de dect2 (peut prendre une demi-heure)…"
+    cmake -U 'SOAPY_*' -U '__pkg_config_checked_SOAPY' . >/dev/null \
+        && cmake --build . --target dect2 -j"$(nproc)" \
+        || { echo "Échec de la recompilation de dect2."; exit 1; }
+fi
+
+if pgrep -f 'telive_1ch_|tetra-rx -r -s' >/dev/null; then
+    echo "Attention : telive tourne et tient la clé RTL-SDR."
+    echo "Pour la libérer : telive stop   (ou lancer_telive.sh stop)"
+fi
+
+exec ./dect2 "$@"

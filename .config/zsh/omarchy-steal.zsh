@@ -3,12 +3,24 @@
 # source dans .zshrc, ou ce fichier, pour tout annuler).
 
 # --- Éditeur ----------------------------------------------------------------
-export EDITOR="nvim"
-export VISUAL="nvim"
-export SUDO_EDITOR="nvim"
+# vim préféré depuis le 01/12/2026 (config : ~/.config/vim/vimrc).
+# Repli automatique sur nvim tant que vim n'est pas installé.
+# nvim + LazyVim restent en place : remplacer vim par nvim ici suffit pour revenir.
+if (( $+commands[vim] )); then export EDITOR="vim"; else export EDITOR="nvim"; fi
+export VISUAL="$EDITOR"
+export SUDO_EDITOR="$EDITOR"
 
-# Raccourci nvim : `n` seul ouvre le dossier courant, `n <fichiers>` les ouvre.
-n() { if (( $# == 0 )); then command nvim .; else command nvim "$@"; fi; }
+# Raccourci éditeur : `n` seul ouvre le dossier courant, `n <fichiers>` les ouvre.
+n() { if (( $# == 0 )); then command $EDITOR .; else command $EDITOR "$@"; fi; }
+
+# --- Minuteurs (termdown, voir `minuteur --help`) -------------------------------
+alias mt='minuteur'               # mt 10m thé · mt 18:00 fin de journée · mt ici 5m
+alias pomo='minuteur pomodoro'    # pomo · pomo 50 10
+alias chrono='minuteur chrono'
+alias horloge='minuteur horloge'
+
+# --- Verrouillages (voir `verrou --help`) ---------------------------------------
+alias vr='verrou'                 # vr : interface · vr session 50 10 3 · vr off / vr on
 
 # --- Navigateur de fichiers fzf (ff / eff / sff) ----------------------------
 # ff : fzf avec aperçu — image via kitty icat, sinon bat.
@@ -53,10 +65,10 @@ compress() { tar -czf "${1%/}.tar.gz" "${1%/}"; }
 alias decompress="tar -xzf"
 
 # --- Layouts tmux de dev (tdl / tds / tsl) ----------------------------------
-# Adaptés à tes outils (nvim, opencode, claude ; hunk/gum absents).
+# Adaptés à tes outils ($EDITOR, claude ; hunk/gum absents).
 
 # tdl : layout éditeur (gauche) + IA (droite) + terminal (bas).
-# Usage : tdl <commande_ia> [<seconde_ia>]     ex: tdl claude   |   tdl claude opencode
+# Usage : tdl <commande_ia> [<seconde_ia>]     ex: tdl claude   |   tdl claude claude
 tdl() {
   [[ -z $1 ]] && { echo "Usage: tdl <ia> [<ia2>]   (ex: tdl claude)"; return 1; }
   [[ -z $TMUX ]] && { echo "Lance tmux d'abord pour utiliser tdl."; return 1; }
@@ -74,7 +86,7 @@ tdl() {
   tmux select-pane -t "$editor_pane"
 }
 
-# tds : "square" — éditeur, diff en watch, terminal, opencode.
+# tds : "square" — éditeur, diff en watch, terminal, claude.
 # Usage : tds
 tds() {
   [[ -n $1 ]] && { echo "Usage: tds"; return 1; }
@@ -85,10 +97,10 @@ tds() {
   terminal_pane=$(tmux split-window -v -p 50 -t "$editor_pane" -c "$current_dir" -P -F '#{pane_id}')
   diff_pane=$(tmux split-window -h -p 50 -t "$editor_pane" -c "$current_dir" -P -F '#{pane_id}')
   tool_pane=$(tmux split-window -h -p 50 -t "$terminal_pane" -c "$current_dir" -P -F '#{pane_id}')
-  tmux send-keys -t "$editor_pane" -l "nvim ."; tmux send-keys -t "$editor_pane" C-m
+  tmux send-keys -t "$editor_pane" -l "$EDITOR ."; tmux send-keys -t "$editor_pane" C-m
   # hunk absent → git diff en watch coloré (2s). Remplace par `hunk diff --watch` si tu l'installes.
   tmux send-keys -t "$diff_pane" -l "watch -c -n 2 'git -c color.ui=always diff'"; tmux send-keys -t "$diff_pane" C-m
-  tmux send-keys -t "$tool_pane" -l "opencode"; tmux send-keys -t "$tool_pane" C-m
+  tmux send-keys -t "$tool_pane" -l "claude"; tmux send-keys -t "$tool_pane" C-m
   tmux select-pane -t "$editor_pane"
 }
 

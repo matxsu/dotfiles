@@ -1,0 +1,43 @@
+#!/bin/bash
+# Custom Niri Lockscreen - Horloge digitale + Mdp
+
+set -e
+
+# Couleurs
+BG_COLOR="#000000"
+BLUR_STRENGTH=50
+
+# Screenshot du desktop actuel
+SCREENSHOT="/tmp/lock-screenshot.png"
+BLURRED="/tmp/lock-blurred.png"
+
+# Prendre une screenshot avec wl-screenshot ou scrot
+if command -v wl-screensaver &> /dev/null; then
+    wl-screensaver
+elif command -v grim &> /dev/null; then
+    grim "$SCREENSHOT"
+else
+    # Fallback
+    import -window root "$SCREENSHOT"
+fi
+
+# Appliquer blur avec ImageMagick
+if [ -f "$SCREENSHOT" ] && command -v convert &> /dev/null; then
+    convert "$SCREENSHOT" -blur 0x${BLUR_STRENGTH} "$BLURRED"
+    mv "$BLURRED" "$SCREENSHOT"
+fi
+
+# Créer l'écran de lock avec feh ou autre viewer
+# Pour Wayland, on utilise swaylock si dispo
+if command -v swaylock &> /dev/null; then
+    # swaylock ne supporte pas bien custom horloge, donc on utilise son fallback
+    swaylock -i "$SCREENSHOT" -f -c 000000
+else
+    # Fallback: utiliser Noctalia native lock
+    echo "Lockscreen: $SCREENSHOT"
+    niri msg action toggle-lock
+fi
+
+# Cleanup
+sleep 1
+rm -f "$SCREENSHOT"

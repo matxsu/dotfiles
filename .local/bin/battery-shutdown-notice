@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# battery-shutdown-notice — at login, say so when the previous session ended because the
+# battery ran out (UPower critical action), so it no longer looks like a random reboot.
+# Context: diagnosis of 2026-12-18 ("the PC restarts by itself" = empty battery).
+# Started once per login by battery-shutdown-notice.service (user unit).
+# Test without notifying: BOOT=-3 DRY_RUN=1 battery-shutdown-notice
+# The notification text is French, like the rest of the desktop.
+
+set -uo pipefail
+
+boot=${BOOT:--1}
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/battery-guard"
+stamp="$state_dir/last-notified-boot"
+
+# Last power request made by upowerd in that boot (logind logs who asked for it).
+req=$(journalctl -b "$boot" -q --no-pager -o short-unix \
+        -g "requested from client PID [0-9]+ \('upowerd'\)" 2>/dev/null | tail -n 1)
+[[ -n $req ]] || exit 0
+
+# Only if that request really ended the boot: last journal entry within 2 minutes of it.
+req_ts=${req%% *};  req_ts=${req_ts%.*}
+last=$(journalctl -b "$boot" -q --no-pager -o short-unix -n 1 2>/dev/null)
+last_ts=${last%% *}; last_ts=${last_ts%.*}
+[[ $req_ts =~ ^[0-9]+$ && $last_ts =~ ^[0-9]+$ ]] || exit 0
+(( last_ts - req_ts <= 120 )) || exit 0
+
+# Once per ended boot, even across several logins.
+boot_id=$(journalctl --list-boots --no-pager -q 2>/dev/null | awk -v b="$boot" '$1 == b { print $2 }')
+[[ -n $boot_id && $(cat "$stamp" 2>/dev/null) == "$boot_id" ]] && exit 0
+
+action=$(grep -oE "[a-z-]+ requested from client" <<<"$req" | cut -d' ' -f1)
+when=$(date -d "@$req_ts" '+%d/%m à %H:%M')
+case $action in
+  suspend|sleep|hybrid-sleep|suspend-then-hibernate)
+    what="le PC a été mis en veille, puis la batterie s'est vidée pendant la veille" ;;
+  *)
+    what="le PC a été éteint proprement" ;;
+esac
+
+title="Batterie vide, pas un plantage"
+body="Le $when, la batterie était presque vide : $what."
+
+if [[ -n ${DRY_RUN:-} ]]; then
+  printf '%s\n%s\n' "$title" "$body"
+  exit 0
+fi
+
+notify-send -a bureau -u critical "$title" "$body" \
+  && mkdir -p "$state_dir" && printf '%s\n' "$boot_id" > "$stamp"

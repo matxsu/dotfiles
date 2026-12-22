@@ -1,0 +1,14 @@
+# Palette — Hackerman, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/hackerman/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+# Écart : warn : yellow (pas de couleur chaude dans la palette).
+NOM="Hackerman"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#0b0c16"; fg="#ddf7ff"; accent="#82fb9c"; accent2="#829dd4"
+muted="#6a6e95"; surface="#1f253a"; urgent="#a55555"; warn="#50f7d4"; ok="#4fe88f"
+sel_bg="#1f253a"; sel_fg="#ddf7ff"; cursor="#ddf7ff"
+c0="#3e4058"; c1="#50f872"; c2="#4fe88f"; c3="#50f7d4"; c4="#829dd4"; c5="#86a7df"; c6="#7cf8f7"; c7="#ddf7ff"
+c8="#6a6e95"; c9="#85ff9d"; c10="#9cf7c2"; c11="#a4ffec"; c12="#c4d2ed"; c13="#cddbf4"; c14="#d1fffe"; c15="#ddf7ff"

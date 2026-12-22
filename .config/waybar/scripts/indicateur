@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# indicateur — témoins de la waybar (repris des indicateurs d'Omarchy 3.x). Créé le 02/12/2026.
+# Usage : indicateur anti-veille | ne-pas-deranger | veilleuse | enregistrement [arreter]
+# Écrit une ligne JSON pour un module custom (return-type json) : texte vide = témoin caché,
+# classe « actif » quand l'état mérite d'être vu. Icônes : mêmes codes que le script `menu`.
+
+set -uo pipefail
+
+I_CAFE=$'\U000F0176'   # anti-veille
+I_DND=$'\U000F009B'    # ne pas déranger
+I_NUIT=$'\U000F0594'   # veilleuse
+I_REC=$'\U000F044A'    # enregistrement
+
+json() {   # json TEXTE INFOBULLE CLASSE
+  printf '{"text": "%s", "tooltip": "%s", "class": "%s"}\n' "$1" "$2" "$3"
+}
+cache() { printf '{"text": ""}\n'; }
+
+enregistreur() { pgrep -x wf-recorder >/dev/null || pgrep -f '^gpu-screen-recorder' >/dev/null; }
+
+case "${1:-}" in
+  anti-veille)
+    # `bascule anti-veille` pose un verrou systemd-inhibit (veille + capot) : le PC reste
+    # allumé même capot fermé. (Il n'y a plus de veille automatique depuis le 02/12/2026.)
+    if pgrep -f 'systemd-inhibit --what=sleep:handle-lid-switch --who=anti-veille' >/dev/null; then
+      json "$I_CAFE" "Anti-veille activé : le PC reste allumé, même capot fermé\\nClic : désactiver" actif
+    else cache; fi ;;
+  ne-pas-deranger)
+    if makoctl mode 2>/dev/null | grep -qx do-not-disturb; then
+      json "$I_DND" "Ne pas déranger : notifications masquées\\nClic : les réafficher" actif
+    else cache; fi ;;
+  veilleuse)
+    if pgrep -x wlsunset >/dev/null; then
+      json "$I_NUIT" "Veilleuse active (lumière chaude de 18:30 à 06:30)\\nClic : l'arrêter" actif
+    else cache; fi ;;
+  enregistrement)
+    if [[ ${2:-} == arreter ]]; then
+      pkill -INT -x wf-recorder 2>/dev/null; pkill -INT -f '^gpu-screen-recorder' 2>/dev/null
+      sleep 0.5; pkill -RTMIN+8 -x waybar 2>/dev/null; exit 0
+    fi
+    if enregistreur; then json "$I_REC" "Enregistrement de l'écran en cours\\nClic : arrêter" actif
+    else cache; fi ;;
+  *)
+    echo "Usage : indicateur anti-veille | ne-pas-deranger | veilleuse | enregistrement [arreter]" >&2
+    exit 1 ;;
+esac

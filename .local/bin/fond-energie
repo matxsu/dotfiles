@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# fond-energie — passe le fond vidéo en image fixe quand on débranche le secteur,
+# et remet la vidéo quand on rebranche. Créé le 02/12/2026 (audit perf).
+#
+# Le script fond sait déjà le faire (« fond restore » : image sur batterie, vidéo
+# sur secteur), mais seulement à l'ouverture de session. Ici on écoute UPower
+# (signal OnBattery sur le bus système) : pas de boucle d'attente, pas de réveil
+# inutile du processeur.
+# Lancé par le service utilisateur fond-energie.service.
+
+set -uo pipefail
+
+FOND="$HOME/.local/bin/fond"
+
+sur_batterie() {
+  busctl get-property org.freedesktop.UPower /org/freedesktop/UPower \
+    org.freedesktop.UPower OnBattery 2>/dev/null | awk '{print $2}'
+}
+
+precedent=$(sur_batterie)
+
+gdbus monitor --system --dest org.freedesktop.UPower \
+  --object-path /org/freedesktop/UPower 2>/dev/null |
+while IFS= read -r ligne; do
+  [[ $ligne == *OnBattery* ]] || continue
+  etat=$(sur_batterie)
+  [[ -n $etat && $etat != "$precedent" ]] || continue
+  precedent=$etat
+  "$FOND" restore
+done

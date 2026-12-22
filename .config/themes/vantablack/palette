@@ -1,0 +1,14 @@
+# Palette — Vantablack, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/vantablack/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+# Écart : warn : yellow (pas de couleur chaude dans la palette).
+# Écart : ok : accent (pas de vert lisible).
+NOM="Vantablack"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#000000"; fg="#ffffff"; accent="#8d8d8d"; accent2="#b0b0b0"
+muted="#7a7a7a"; surface="#1a1a1a"; urgent="#a55555"; warn="#cecece"; ok="#8d8d8d"
+sel_bg="#1a1a1a"; sel_fg="#ffffff"; cursor="#ffffff"
+c0="#404040"; c1="#a4a4a4"; c2="#b6b6b6"; c3="#cecece"; c4="#8d8d8d"; c5="#9b9b9b"; c6="#b0b0b0"; c7="#ffffff"
+c8="#7a7a7a"; c9="#a4a4a4"; c10="#b6b6b6"; c11="#cecece"; c12="#8d8d8d"; c13="#9b9b9b"; c14="#b0b0b0"; c15="#ffffff"

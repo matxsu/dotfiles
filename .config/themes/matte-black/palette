@@ -1,0 +1,14 @@
+# Palette — Matte Black, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/matte-black/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris color8 3.8.4.
+# Écart : warn : case yellow non chaude ou illisible, pris accent.
+# Écart : ok : texte (pas de vert, accent chaud).
+NOM="Matte Black"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#121212"; fg="#bebebe"; accent="#e68e0d"; accent2="#f59e0b"
+muted="#8a8a8d"; surface="#2a2a2a"; urgent="#d35f5f"; warn="#e68e0d"; ok="#bebebe"
+sel_bg="#2a2a2a"; sel_fg="#bebebe"; cursor="#bebebe"
+c0="#333333"; c1="#d35f5f"; c2="#ffc107"; c3="#b91c1c"; c4="#e68e0d"; c5="#d35f5f"; c6="#bebebe"; c7="#bebebe"
+c8="#8a8a8d"; c9="#b91c1c"; c10="#ffc107"; c11="#b90a0a"; c12="#f59e0b"; c13="#b91c1c"; c14="#eaeaea"; c15="#bebebe"

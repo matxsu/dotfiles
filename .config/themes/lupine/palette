@@ -1,0 +1,16 @@
+# Palette — Lupine, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/lupine/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : c0 = selection 4.x (Omarchy 4.x met color0 = fond).
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+# Écart : warn : yellow (pas de couleur chaude dans la palette).
+# Écart : ok : accent (pas de vert lisible).
+NOM="Lupine"; MODE=light
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#fafafa"; fg="#212121"; accent="#3264eb"; accent2="#8a4ad7"
+muted="#757575"; surface="#d0d0d0"; urgent="#a55555"; warn="#026fde"; ok="#3264eb"
+sel_bg="#d0d0d0"; sel_fg="#000000"; cursor="#000000"
+c0="#d0d0d0"; c1="#c900c4"; c2="#4a2fd0"; c3="#026fde"; c4="#3264eb"; c5="#8a4ad7"; c6="#0c67de"; c7="#212121"
+c8="#757575"; c9="#f930fb"; c10="#9f85e0"; c11="#358fff"; c12="#5482ff"; c13="#b363ff"; c14="#3986ff"; c15="#000000"

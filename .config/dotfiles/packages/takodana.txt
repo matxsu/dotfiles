@@ -1,0 +1,4 @@
+grub
+kanshi
+sof-firmware
+wl-mirror

@@ -1,0 +1,361 @@
+// waybar — barre du bureau, inspirée de la waybar d'Omarchy 3.8 et adaptée à niri.
+// Proposée le 02/12/2026 (chantier visuel). Recharger : pkill -SIGUSR2 waybar
+// (masquer/afficher : bascule barre). Couleurs : couleurs.css, généré par `theme`.
+// Petits scripts de la barre : ~/.config/waybar/scripts/ (indicateur, maj).
+// Signaux de rafraîchissement (pkill -RTMIN+N -x waybar) : 7 mises à jour,
+// 8 enregistrement, 9 anti-veille, 10 ne pas déranger, 11 veilleuse,
+// 12 Tailscale, 13 VPN (envoyés par les scripts tailnet et vpn) ;
+// `bascule` les envoie après chaque interrupteur, sinon la barre relit toutes les 10 s.
+// Scripts en chemin absolu : ~/.local/bin n'est pas dans le PATH de la session niri.
+{
+  "layer": "top",
+  "position": "top",
+  "height": 28,
+  "spacing": 0,
+  "reload_style_on_change": true,
+
+  "modules-left": ["custom/menu", "niri/workspaces", "niri/window"],
+
+  // Au centre : l'heure, puis des témoins qui n'apparaissent que lorsqu'ils servent
+  // (minuteur en cours, mises à jour, partage d'écran ou micro, enregistrement,
+  // anti-veille, ne pas déranger, veilleuse).
+  "modules-center": [
+    "clock",
+    "custom/minuteur",
+    "custom/maj",
+    "privacy",
+    "custom/enregistrement",
+    "custom/anti-veille",
+    "custom/ne-pas-deranger",
+    "custom/veilleuse"
+  ],
+
+  "modules-right": [
+    "group/tiroir",
+    "custom/tailscale",
+    "custom/vpn",
+    "bluetooth",
+    "network",
+    "wireplumber",
+    "group/materiel",
+    "power-profiles-daemon",
+    "battery",
+    "custom/session"
+  ],
+
+  // ── Gauche ────────────────────────────────────────────────────────────────
+
+  "custom/menu": {
+    "format": "󰣇",
+    "tooltip-format": "Menu du bureau  (Super+S)\nClic droit : raccourcis clavier",
+    "on-click": "/home/matisu/.local/bin/menu",
+    "on-click-right": "/home/matisu/.local/bin/menu raccourcis"
+  },
+
+  // Numéro de l'espace puis une icône par fenêtre ouverte (app_id niri).
+  // Les icônes portent leur espace devant elles : un espace vide n'affiche que son numéro.
+  "niri/workspaces": {
+    "format": "{index}{windows}",
+    "format-window-separator": "",
+    "window-rewrite-default": " 󰘔",
+    "window-rewrite": {
+      "app_id<^kitty$>": " 󰆍",
+      "app_id<^tui-float$>": " 󰆍",
+      "app_id<^minuteur$>": " 󰔛",
+      "app_id<^firefox$>": " 󰈹",
+      "app_id<^(chromium|google-chrome)$>": " 󰊯",
+      "app_id<^(code-oss|code|Code)$>": " 󰨞",
+      "app_id<^org.gnome.Nautilus$>": " 󰉋",
+      "app_id<^obsidian$>": " 󰠮",
+      "app_id<^(discord|vesktop)$>": " 󰙯",
+      "app_id<^[Ss]potify$>": " 󰓇",
+      "app_id<^mpv$>": " 󰐌",
+      "app_id<^[Ss]ignal$>": " 󰍡",
+      "app_id<^steam$>": " 󰓓",
+      "app_id<^org.wireshark.Wireshark$>": " 󱙳",
+      "app_id<^virt-manager$>": " 󰍹",
+      "app_id<^org.remmina.Remmina$>": " 󰢹",
+      "app_id<^libreoffice>": " 󰈙",
+      "app_id<^gimp>": " 󰋩",
+      "app_id<^ghidra>": " 󰃤"
+    }
+  },
+
+  "niri/window": {
+    "format": "{title}",
+    "max-length": 48,
+    "separate-outputs": true,
+    "icon": true,
+    "icon-size": 14,
+    "rewrite": {
+      "(.*) — Mozilla Firefox": "$1",
+      "(.*) - Chromium": "$1",
+      "(.*) - Visual Studio Code": "$1"
+    }
+  },
+
+  // ── Centre ────────────────────────────────────────────────────────────────
+
+  // Clic : date complète ; survol : calendrier (molette : mois suivant/précédent,
+  // clic droit : vue année, clic milieu : retour au mois courant).
+  // Format numérique : seule la locale en_US est générée sur ce poste (voir le rapport
+  // pour passer les noms de jours et de mois en français).
+  "clock": {
+    "format": "{:%H:%M}",
+    "format-alt": "{:%d/%m/%Y  %H:%M}",
+    "tooltip-format": "<tt><small>{calendar}</small></tt>",
+    "calendar": {
+      "mode": "month",
+      "mode-mon-col": 3,
+      "weeks-pos": "left",
+      "weeks-numbering": "iso",
+      "iso8601": true,
+      "on-scroll": 1,
+      "format": {
+        "months": "<b>{}</b>",
+        "weekdays": "<b>{}</b>",
+        "weeks": "<i>{}</i>",
+        "today": "<b><u>{}</u></b>"
+      }
+    },
+    "actions": {
+      "on-click-right": "mode",
+      "on-scroll-up": "shift_up",
+      "on-scroll-down": "shift_down",
+      "on-click-middle": "shift_reset"
+    }
+  },
+
+  // Minuteurs en cours (script `minuteur`) ; invisible quand il n'y en a pas.
+  "custom/minuteur": {
+    "exec": "/home/matisu/.local/bin/minuteur _waybar",
+    "interval": 1,
+    "tooltip": false,
+    "on-click": "/home/matisu/.local/bin/minuteur menu"
+  },
+
+  // Mises à jour (dépôts + AUR) : relu toutes les heures, invisible s'il n'y a rien.
+  "custom/maj": {
+    "exec": "/home/matisu/.config/waybar/scripts/maj",
+    "return-type": "json",
+    "interval": 3600,
+    "signal": 7,
+    "on-click": "kitty --class tui-float /home/matisu/.config/waybar/scripts/maj installer",
+    "on-click-right": "pkill -RTMIN+7 -x waybar"
+  },
+
+  // Partage d'écran et micro en cours (flux PipeWire : portail de niri, navigateur…).
+  "privacy": {
+    "icon-size": 14,
+    "icon-spacing": 6,
+    "transition-duration": 250,
+    "modules": [
+      { "type": "screenshare", "tooltip": true, "tooltip-icon-size": 20 },
+      { "type": "audio-in", "tooltip": true, "tooltip-icon-size": 20 }
+    ]
+  },
+
+  // Enregistrement d'écran (wf-recorder ou gpu-screen-recorder) : clic pour l'arrêter.
+  "custom/enregistrement": {
+    "exec": "/home/matisu/.config/waybar/scripts/indicateur enregistrement",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 8,
+    "on-click": "/home/matisu/.config/waybar/scripts/indicateur enregistrement arreter"
+  },
+
+  // Anti-veille (verrou systemd-inhibit posé par `bascule anti-veille` : PC allumé même
+  // capot fermé) : clic pour le retirer.
+  "custom/anti-veille": {
+    "exec": "/home/matisu/.config/waybar/scripts/indicateur anti-veille",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 9,
+    "on-click": "/home/matisu/.local/bin/bascule anti-veille"
+  },
+
+  "custom/ne-pas-deranger": {
+    "exec": "/home/matisu/.config/waybar/scripts/indicateur ne-pas-deranger",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 10,
+    "on-click": "/home/matisu/.local/bin/bascule dnd"
+  },
+
+  "custom/veilleuse": {
+    "exec": "/home/matisu/.config/waybar/scripts/indicateur veilleuse",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 11,
+    "on-click": "/home/matisu/.local/bin/bascule veilleuse"
+  },
+
+  // ── Droite ────────────────────────────────────────────────────────────────
+
+  // Tiroir : les icônes des applications (tray) n'apparaissent qu'au survol du chevron.
+  "group/tiroir": {
+    "orientation": "inherit",
+    "drawer": {
+      "transition-duration": 400,
+      "children-class": "tiroir-enfant",
+      "transition-left-to-right": false
+    },
+    "modules": ["custom/tiroir", "tray"]
+  },
+  "custom/tiroir": {
+    "format": "󰅁",
+    "tooltip": false
+  },
+  "tray": {
+    "icon-size": 14,
+    "spacing": 10
+  },
+
+  // Tailscale (script tailnet) : clic menu, clic droit SSH rapide, clic milieu exit node.
+  "custom/tailscale": {
+    "exec": "/home/matisu/.local/bin/tailnet _waybar",
+    "return-type": "json",
+    "interval": 15,
+    "signal": 12,
+    "on-click": "/home/matisu/.local/bin/tailnet",
+    "on-click-right": "/home/matisu/.local/bin/tailnet ssh",
+    "on-click-middle": "/home/matisu/.local/bin/tailnet exit"
+  },
+
+  // VPN de NetworkManager (script vpn) : clic menu, clic droit tout couper.
+  "custom/vpn": {
+    "exec": "/home/matisu/.local/bin/vpn _waybar",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 13,
+    "on-click": "/home/matisu/.local/bin/vpn",
+    "on-click-right": "/home/matisu/.local/bin/vpn couper"
+  },
+
+  // Clic : menu Bluetooth (script bt) ; clic droit : bluetui.
+  "bluetooth": {
+    "format": "󰂯",
+    "format-off": "󰂲",
+    "format-disabled": "󰂲",
+    "format-connected": "󰂱",
+    "format-no-controller": "",
+    "tooltip-format": "Bluetooth : {status}",
+    "tooltip-format-connected": "Bluetooth : {num_connections} connecté(s)\n{device_enumerate}",
+    "tooltip-format-enumerate-connected": "{device_alias}",
+    "tooltip-format-enumerate-connected-battery": "{device_alias}  ({device_battery_percentage} %)",
+    "on-click": "/home/matisu/.local/bin/bt",
+    "on-click-right": "kitty --class tui-float bluetui"
+  },
+
+  // Clic : menu wifi (script wifi) ; clic droit : nmtui.
+  "network": {
+    "interval": 3,
+    "format-icons": ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"],
+    "format-wifi": "{icon}",
+    "format-ethernet": "󰈀",
+    "format-linked": "󰤫",
+    "format-disconnected": "󰤮",
+    "format-disabled": "󰀝",
+    "tooltip-format-wifi": "{essid}  ·  {signalStrength} %  ·  {frequency} GHz\n{ipaddr}/{cidr} sur {ifname}\n󰁅 {bandwidthDownBytes}   󰁝 {bandwidthUpBytes}",
+    "tooltip-format-ethernet": "{ifname}  ·  {ipaddr}/{cidr}\n󰁅 {bandwidthDownBytes}   󰁝 {bandwidthUpBytes}",
+    "tooltip-format-linked": "{ifname} : connecté, sans adresse IP",
+    "tooltip-format-disconnected": "Hors ligne",
+    "tooltip-format-disabled": "Réseau désactivé",
+    "on-click": "/home/matisu/.local/bin/wifi",
+    "on-click-right": "kitty --class tui-float nmtui"
+  },
+
+  // Molette : volume ; clic : wiremix ; clic droit : couper/rétablir le son.
+  "wireplumber": {
+    "format": "{icon}",
+    "format-muted": "󰖁",
+    "format-icons": ["󰕿", "󰖀", "󰕾"],
+    "tooltip-format": "{node_name}\nVolume : {volume} %",
+    "scroll-step": 5,
+    "on-click": "kitty --class tui-float wiremix",
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+  },
+
+  // Tiroir matériel : l'icône du processeur seule ; au survol, mémoire et température.
+  // Le pourcentage du processeur ne s'affiche que s'il dépasse 70 %.
+  "group/materiel": {
+    "orientation": "inherit",
+    "drawer": {
+      "transition-duration": 400,
+      "children-class": "materiel-enfant",
+      "transition-left-to-right": false
+    },
+    "modules": ["cpu", "memory", "temperature"]
+  },
+  "cpu": {
+    "interval": 5,
+    "format": "󰍛",
+    "format-warning": "󰍛 {usage}%",
+    "format-critical": "󰍛 {usage}%",
+    "states": { "warning": 70, "critical": 90 },
+    "tooltip-format": "Processeur : {usage} %  ·  charge {load}",
+    "on-click": "kitty --class tui-float btop"
+  },
+  "memory": {
+    "interval": 10,
+    "format": "󰢮 {used:0.1f}G",
+    "states": { "warning": 80, "critical": 92 },
+    "tooltip-format": "Mémoire : {used:0.1f} / {total:0.1f} Gio ({percentage} %)\nÉchange : {swapUsed:0.1f} / {swapTotal:0.1f} Gio",
+    "on-click": "kitty --class tui-float btop"
+  },
+  // Processeur AMD (k10temp, Tctl) : nom stable, contrairement au numéro hwmonN.
+  "temperature": {
+    "hwmon-name": "k10temp",
+    "input-filename": "temp1_input",
+    "interval": 5,
+    "warning-threshold": 75,
+    "critical-threshold": 88,
+    "format": "{icon} {temperatureC}°",
+    "format-icons": ["󱃃", "󰔏", "󱃂"],
+    "tooltip-format": "Processeur (Tctl) : {temperatureC} °C",
+    "on-click": "kitty --class tui-float btop"
+  },
+
+  // Clic : profil suivant (géré par waybar) ; clic droit : menu énergie.
+  "power-profiles-daemon": {
+    "format": "{icon}",
+    "tooltip-format": "Profil d'énergie : {profile}\nClic : profil suivant  ·  clic droit : menu",
+    "format-icons": {
+      "default": "󰾅",
+      "performance": "󰓅",
+      "balanced": "󰾅",
+      "power-saver": "󰾆"
+    },
+    "on-click-right": "/home/matisu/.local/bin/menu energie"
+  },
+
+  // Batterie : pourcentage visible, détail au survol (temps restant, puissance, usure).
+  // Notifications à 20 % et 10 % quand le portable n'est pas branché.
+  // À 5 %, UPower éteint proprement le PC (18/12 : ~/.local/share/battery-guard).
+  "battery": {
+    "interval": 10,
+    "states": { "warning": 20, "critical": 10 },
+    "format": "{icon} {capacity}%",
+    "format-charging": "󰂄 {capacity}%",
+    "format-plugged": "󰚥 {capacity}%",
+    "format-full": "󰚥 {capacity}%",
+    "format-icons": ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"],
+    "format-time": "{H} h {m}",
+    "tooltip-format": "Batterie : {capacity} %\nSanté : {health} %  ·  {cycles} cycles",
+    "tooltip-format-discharging": "Sur batterie : {capacity} %, reste {time}\nConsommation : {power:.1f} W\nSanté : {health} %  ·  {cycles} cycles",
+    "tooltip-format-charging": "En charge : {capacity} %, pleine dans {time}\nPuissance : {power:.1f} W\nSanté : {health} %  ·  {cycles} cycles",
+    "tooltip-format-plugged": "Branchée : {capacity} % (charge en pause)\nSanté : {health} %  ·  {cycles} cycles",
+    "tooltip-format-full": "Pleine, branchée\nSanté : {health} %  ·  {cycles} cycles",
+    "events": {
+      "on-discharging-warning": "notify-send -a bureau -u normal 'Batterie faible' '20 % restants'",
+      "on-discharging-critical": "notify-send -a bureau -u critical 'Batterie critique' '10 % : brancher le chargeur, arrêt automatique à 5 %'"
+    },
+    "on-click": "/home/matisu/.local/bin/menu energie"
+  },
+
+  "custom/session": {
+    "format": "󰐥",
+    "tooltip-format": "Session : verrouiller, veille, éteindre…  (Super+Échap)",
+    "on-click": "/home/matisu/.local/bin/menu session"
+  }
+}

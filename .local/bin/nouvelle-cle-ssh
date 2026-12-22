@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# nouvelle-cle-ssh — crée (ou renouvelle) une clé SSH ed25519 dédiée à un usage.
+#
+# Une clé par usage : si une clé fuit (ou si une cible de CTF la voit), seul
+# cet usage est touché, et on la remplace sans toucher aux autres.
+#
+# Ce que fait le script, dans l'ordre, après UNE confirmation récapitulative :
+#   1. crée ~/.ssh/config.d (700) et ~/.ssh/cm (700) si besoin ;
+#   2. si la clé existe déjà : la range dans ~/.ssh/archives/<usage>-<date>/
+#      (rotation ; l'ancienne reste utilisable avec -i le temps de la bascule) ;
+#   3. lance ssh-keygen (ed25519, 100 tours de dérivation, commentaire daté) :
+#      c'est ssh-keygen qui demande la phrase de passe, le script ne la voit pas ;
+#   4. ajoute un bloc Host dans ~/.ssh/config.d/50-<usage>.conf (sauf
+#      --sans-bloc, --signature, ou si la clé y est déjà référencée) ;
+#   5. --signature : ajoute la ligne correspondante dans ~/.ssh/allowed_signers ;
+#   6. affiche l'empreinte et la clé PUBLIQUE, la copie dans le presse-papiers,
+#      propose de la charger dans l'agent et rappelle les étapes suivantes.
+# --simulation affiche tout cela sans rien écrire.
+
+set -euo pipefail
+umask 077
+
+SSH_DIR="$HOME/.ssh"
+CONF_D="$SSH_DIR/config.d"
+ARCHIVES="$SSH_DIR/archives"
+SIGNERS="$SSH_DIR/allowed_signers"
+JOUR=$(date +%Y-%m-%d)
+MOIS=$(date +%Y%m)
+MACHINE=$(hostnamectl hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo machine)
+
+aide() {
+	cat <<EOF
+Usage : nouvelle-cle-ssh <usage> [options]
+
+  <usage>              nom court : github, galaxy, esgi, labs, signature-git...
+                       (minuscules, chiffres, - et _ ; la clé sera ~/.ssh/id_ed25519_<usage>)
+
+Options :
+  --hote "ALIAS..."    alias du bloc Host (défaut : <usage>)
+  --nom-hote ADRESSE   HostName (IP ou nom DNS)
+  --utilisateur NOM    User distant
+  --port N             Port distant
+  --commentaire TEXTE  commentaire de la clé (défaut : <usage>@$MACHINE-$MOIS)
+  --anonyme            commentaire sans nom de machine (<usage>-$MOIS) : labs/CTF
+  --sk                 clé matérielle FIDO2 (YubiKey...) : ed25519-sk, toucher requis
+  --signature          clé de signature git : pas de bloc Host, ajoute allowed_signers
+  --sans-bloc          ne pas écrire de bloc Host (il existe déjà dans config.d)
+  --simulation         montrer ce qui serait fait, sans rien écrire
+  -h, --aide           cette aide
+
+Exemples :
+  nouvelle-cle-ssh github --sans-bloc
+  nouvelle-cle-ssh signature-git --signature
+  nouvelle-cle-ssh labs --anonyme --sans-bloc
+  nouvelle-cle-ssh fondor --nom-hote 192.168.3.31 --utilisateur root --simulation
+EOF
+}
+
+erreur() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
+info() { printf '  %s\n' "$*"; }
+titre() { printf '\n== %s ==\n' "$*"; }
+confirmer() {
+	local r
+	read -r -p "$1 [o/N] " r
+	[[ $r == [oOyY]* ]]
+}
+
+# --- Lecture des arguments ---------------------------------------------------
+[[ $# -ge 1 ]] || { aide; exit 1; }
+case $1 in -h | --aide) aide; exit 0 ;; esac
+USAGE=$1
+shift
+[[ $USAGE =~ ^[a-z0-9][a-z0-9_-]{1,31}$ ]] ||
+	erreur "usage « $USAGE » invalide (minuscules, chiffres, - et _ ; 2 à 32 caractères)."
+
+ALIAS=$USAGE NOM_HOTE="" UTILISATEUR="" PORT="" COMMENTAIRE=""
+ANONYME=0 SK=0 SIGNATURE=0 SANS_BLOC=0 SIMU=0
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--hote) ALIAS=${2:?--hote demande une valeur}; shift 2 ;;
+	--nom-hote) NOM_HOTE=${2:?--nom-hote demande une valeur}; shift 2 ;;
+	--utilisateur) UTILISATEUR=${2:?--utilisateur demande une valeur}; shift 2 ;;
+	--port) PORT=${2:?--port demande une valeur}; shift 2 ;;
+	--commentaire) COMMENTAIRE=${2:?--commentaire demande une valeur}; shift 2 ;;
+	--anonyme) ANONYME=1; shift ;;
+	--sk) SK=1; shift ;;
+	--signature) SIGNATURE=1; SANS_BLOC=1; shift ;;
+	--sans-bloc) SANS_BLOC=1; shift ;;
+	--simulation) SIMU=1; shift ;;
+	-h | --aide) aide; exit 0 ;;
+	*) erreur "option inconnue : $1 (voir --aide)" ;;
+	esac
+done
+[[ -z $PORT || $PORT =~ ^[0-9]{1,5}$ ]] || erreur "port invalide : $PORT"
+[[ $ALIAS =~ ^[A-Za-z0-9._*\ -]+$ ]] || erreur "alias Host invalide : $ALIAS"
+[[ -z $NOM_HOTE || $NOM_HOTE =~ ^[A-Za-z0-9.:_-]+$ ]] || erreur "nom d'hôte invalide : $NOM_HOTE"
+[[ -z $UTILISATEUR || $UTILISATEUR =~ ^[A-Za-z0-9._-]+$ ]] || erreur "utilisateur invalide : $UTILISATEUR"
+
+if ((SK)); then
+	TYPE=ed25519-sk
+	CLE="$SSH_DIR/id_ed25519_sk_$USAGE"
+else
+	TYPE=ed25519
+	CLE="$SSH_DIR/id_ed25519_$USAGE"
+fi
+PUB="$CLE.pub"
+CLE_AFFICHEE="~/.ssh/${CLE##*/}"
+if [[ -z $COMMENTAIRE ]]; then
+	if ((ANONYME)); then COMMENTAIRE="$USAGE-$MOIS"; else COMMENTAIRE="$USAGE@$MACHINE-$MOIS"; fi
+fi
+FICHIER_BLOC="$CONF_D/50-$USAGE.conf"
+
+# Le bloc Host est-il déjà ailleurs ? (config.d versionné à la main)
+DEJA_REFERENCEE=""
+if [[ -d $CONF_D ]]; then
+	DEJA_REFERENCEE=$(grep -lE "IdentityFile[[:space:]]+(~|$HOME)/\.ssh/${CLE##*/}\$" "$CONF_D"/*.conf 2>/dev/null | head -n1 || true)
+fi
+
+# --- Récapitulatif -----------------------------------------------------------
+titre "Nouvelle clé SSH : $USAGE"
+info "Type          : $TYPE ($( ((SK)) && echo 'clé matérielle FIDO2' || echo 'fichier protégé par phrase de passe'))"
+info "Fichiers      : $CLE_AFFICHEE et $CLE_AFFICHEE.pub"
+info "Commentaire   : $COMMENTAIRE"
+if [[ -e $CLE || -e $PUB ]]; then
+	info "ROTATION      : une clé existe déjà -> rangée dans ~/.ssh/archives/$USAGE-$JOUR/"
+fi
+if ((SIGNATURE)); then
+	EMAIL=$(git config --get user.email 2>/dev/null || true)
+	[[ -n $EMAIL ]] || erreur "git config user.email est vide : impossible de remplir allowed_signers."
+	info "Signature git : ligne ajoutée à ~/.ssh/allowed_signers pour <$EMAIL>"
+elif ((SANS_BLOC)); then
+	info "Bloc Host     : aucun (--sans-bloc)"
+elif [[ -n $DEJA_REFERENCEE ]]; then
+	info "Bloc Host     : déjà référencée dans ${DEJA_REFERENCEE/#$HOME/\~} (rien à écrire)"
+	SANS_BLOC=1
+elif [[ -e $FICHIER_BLOC ]]; then
+	info "Bloc Host     : ${FICHIER_BLOC/#$HOME/\~} existe déjà (laissé tel quel)"
+	SANS_BLOC=1
+else
+	info "Bloc Host     : ${FICHIER_BLOC/#$HOME/\~} -> Host $ALIAS"
+	[[ -n $NOM_HOTE ]] && info "                HostName $NOM_HOTE"
+	[[ -n $UTILISATEUR ]] && info "                User $UTILISATEUR"
+	[[ -n $PORT ]] && info "                Port $PORT"
+fi
+((SIMU)) && info "MODE SIMULATION : rien ne sera écrit."
+echo
+confirmer "Continuer ?" || { echo "Abandon, rien n'a été modifié."; exit 0; }
+
+faire() {
+	if ((SIMU)); then printf '  [simulation] %s\n' "$*"; else "$@"; fi
+}
+
+# --- 1. Dossiers -------------------------------------------------------------
+titre "1. Dossiers"
+for d in "$SSH_DIR" "$CONF_D" "$SSH_DIR/cm"; do
+	if [[ -d $d ]]; then info "${d/#$HOME/\~} existe"; else faire mkdir -p -m 700 "$d"; fi
+done
+
+# --- 2. Rotation éventuelle --------------------------------------------------
+if [[ -e $CLE || -e $PUB ]]; then
+	titre "2. Rotation : archivage de l'ancienne clé"
+	cible="$ARCHIVES/$USAGE-$JOUR"
+	[[ -e $cible ]] && cible="$cible-$(date +%H%M%S)"
+	faire mkdir -p -m 700 "$cible"
+	[[ -e $CLE ]] && faire mv -- "$CLE" "$cible/"
+	[[ -e $PUB ]] && faire mv -- "$PUB" "$cible/"
+	info "Ancienne clé : ${cible/#$HOME/\~}/ (toujours utilisable avec ssh -i pendant la bascule)."
+	info "Pense à retirer l'ANCIENNE clé publique des serveurs / de GitHub une fois la nouvelle déployée."
+fi
+
+# --- 3. Création -------------------------------------------------------------
+titre "3. Création (ssh-keygen demande la phrase de passe)"
+info "Conseil : une phrase de plusieurs mots (ex. sortie de genphrase), différente pour chaque clé."
+if ((SK)); then
+	info "Branche la clé FIDO2 : il faudra la toucher (et saisir son code PIN s'il existe)."
+	faire ssh-keygen -t ed25519-sk -a 100 -C "$COMMENTAIRE" -f "$CLE"
+else
+	faire ssh-keygen -t ed25519 -a 100 -C "$COMMENTAIRE" -f "$CLE"
+fi
+
+if ((!SIMU)); then
+	[[ -f $PUB ]] || erreur "la clé publique $PUB n'a pas été créée."
+	chmod 600 "$CLE"
+	chmod 644 "$PUB"
+	# Contrôle local : la clé a-t-elle une phrase de passe ? (essai avec une
+	# phrase vide, sortie jetée ; rien n'est affiché ni copié.)
+	if ((!SK)) && ssh-keygen -y -P '' -f "$CLE" >/dev/null 2>&1; then
+		printf "\n  ATTENTION : cette clé n'a PAS de phrase de passe.\n"
+		printf '  Pour en mettre une : ssh-keygen -p -a 100 -f %s\n' "$CLE_AFFICHEE"
+	fi
+fi
+
+# --- 4. Bloc Host ------------------------------------------------------------
+if ((!SANS_BLOC)); then
+	titre "4. Bloc Host"
+	bloc="# Créé par nouvelle-cle-ssh le $JOUR — usage : $USAGE
+Host $ALIAS"
+	[[ -n $NOM_HOTE ]] && bloc+="
+    HostName $NOM_HOTE"
+	[[ -z $NOM_HOTE ]] && bloc+="
+    # HostName à compléter (sinon l'alias sert de nom d'hôte)"
+	[[ -n $UTILISATEUR ]] && bloc+="
+    User $UTILISATEUR"
+	[[ -n $PORT ]] && bloc+="
+    Port $PORT"
+	bloc+="
+    IdentityFile $CLE_AFFICHEE
+    IdentitiesOnly yes"
+	if ((SIMU)); then
+		printf '  [simulation] contenu de %s :\n%s\n' "${FICHIER_BLOC/#$HOME/\~}" "$bloc"
+	else
+		printf '%s\n' "$bloc" >"$FICHIER_BLOC"
+		chmod 600 "$FICHIER_BLOC"
+		info "Écrit : ${FICHIER_BLOC/#$HOME/\~}"
+		premier=${ALIAS%% *}
+		if [[ $premier != *[*?]* ]]; then
+			info "Configuration effective (ssh -G $premier) :"
+			ssh -G "$premier" 2>/dev/null | grep -E '^(hostname|user|port|identityfile|identitiesonly) ' | sed 's/^/      /' || true
+		fi
+		if ! grep -qE '^[[:space:]]*Include[[:space:]]+config\.d/' "$SSH_DIR/config" 2>/dev/null; then
+			info "ATTENTION : ~/.ssh/config ne contient pas « Include config.d/*.conf » : le bloc ne sera pas lu."
+		fi
+	fi
+fi
+
+# --- 5. Signature git ----------------------------------------------------------
+if ((SIGNATURE)); then
+	titre "5. allowed_signers (vérification locale des signatures)"
+	if ((SIMU)); then
+		info "[simulation] ajout à ~/.ssh/allowed_signers : $EMAIL namespaces=\"git\" <clé publique>"
+	else
+		ligne="$EMAIL namespaces=\"git\" $(cut -d' ' -f1,2 "$PUB")"
+		touch "$SIGNERS"
+		chmod 644 "$SIGNERS"
+		if grep -qxF "$ligne" "$SIGNERS"; then
+			info "Ligne déjà présente."
+		else
+			printf '%s\n' "$ligne" >>"$SIGNERS"
+			info "Ajoutée à ~/.ssh/allowed_signers."
+		fi
+	fi
+fi
+
+# --- 6. Résultat -------------------------------------------------------------
+titre "6. Clé publique (c'est elle, et elle seule, qu'on diffuse)"
+if ((SIMU)); then
+	info "[simulation] ssh-keygen -l -f $CLE_AFFICHEE.pub ; affichage et copie de la clé publique"
+	exit 0
+fi
+ssh-keygen -l -f "$PUB" | sed 's/^/  Empreinte : /'
+echo
+cat "$PUB"
+echo
+if [[ -n ${WAYLAND_DISPLAY:-} ]] && command -v wl-copy >/dev/null; then
+	wl-copy <"$PUB" && info "(copiée dans le presse-papiers)"
+fi
+
+if ((!SK)) && [[ -n ${SSH_AUTH_SOCK:-} ]] && [[ $USAGE != labs* ]]; then
+	echo
+	if confirmer "Charger la clé dans l'agent pour 4 h maintenant ?"; then
+		ssh-add -t 4h "$CLE" || true
+	fi
+fi
+
+titre "Étapes suivantes"
+case $USAGE in
+github)
+	info "1. Autoriser gh à gérer les clés (une fois) :"
+	info "     gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key"
+	info "2. Déclarer la clé d'authentification :"
+	info "     gh ssh-key add $CLE_AFFICHEE.pub --type authentication --title \"$MACHINE github $JOUR\""
+	info "3. Tester : ssh-teste github.com   puis retirer la ligne TRANSITION de config.d/10-github.conf"
+	;;
+signature-git)
+	info "1. Déclarer la clé comme clé de SIGNATURE (pas d'authentification) :"
+	info "     gh ssh-key add $CLE_AFFICHEE.pub --type signing --title \"$MACHINE signature $JOUR\""
+	info "2. Activer la signature : git config --global --add include.path ~/.config/git/cles.gitconfig"
+	info "3. Vérifier : git commit --allow-empty -m test (dans un dépôt de test) puis git log --show-signature -1"
+	;;
+galaxy)
+	info "Déployer la clé sur les hôtes en sshd classique (l'ancienne clé ouvre encore la porte) :"
+	info "  ssh-copy-id -i $CLE_AFFICHEE.pub kuat"
+	info "  ssh-copy-id -i $CLE_AFFICHEE.pub endor"
+	info "  (secours LAN : corulag-lan, hoth-lan, bespin-lan... via ssh -J kuat si besoin)"
+	info "Puis : ssh-teste kuat, et retirer l'ancienne clé des authorized_keys distants."
+	;;
+labs*)
+	info "Clé jetable : la renouveler à chaque campagne (nouvelle-cle-ssh labs --anonyme --sans-bloc)."
+	info "Ne jamais la déclarer sur GitHub ni sur Galaxy."
+	;;
+*)
+	info "Déployer : ssh-copy-id -i $CLE_AFFICHEE.pub ${ALIAS%% *}"
+	info "Tester   : ssh-teste ${ALIAS%% *}"
+	;;
+esac

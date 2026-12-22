@@ -1,0 +1,16 @@
+# Palette — Lumon, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/lumon/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : c0 = selection 4.x (Omarchy 4.x met color0 = fond).
+# Écart : urgent : pas de rouge dans la palette, rouge des indicateurs de la waybar Omarchy 3.x (#a55555).
+# Écart : warn : yellow (pas de couleur chaude dans la palette).
+# Écart : ok : accent (pas de vert lisible).
+NOM="Lumon"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#16242d"; fg="#d6e2ee"; accent="#8bc9eb"; accent2="#b4e4f6"
+muted="#4d86b0"; surface="#243d56"; urgent="#a55555"; warn="#6fa4c9"; ok="#8bc9eb"
+sel_bg="#243d56"; sel_fg="#f2fcff"; cursor="#f2fcff"
+c0="#243d56"; c1="#4d86b0"; c2="#5e95bc"; c3="#6fa4c9"; c4="#6fb8e3"; c5="#8bc9eb"; c6="#b4e4f6"; c7="#d6e2ee"
+c8="#4d86b0"; c9="#73a6cb"; c10="#86b7d8"; c11="#9dcae5"; c12="#f2fcff"; c13="#b1d8ee"; c14="#d1eef8"; c15="#f2fcff"

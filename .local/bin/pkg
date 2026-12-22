@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# pkg — gestion de paquets Arch (dépôts officiels + AUR) via fzf + yay
+# Réimplémentation autonome de `omarchy pkg`, adaptée hors Omarchy.
+#
+# TUI (fuzzy-finder) :
+#   pkg            parcourir/installer TOUS les paquets (officiels + AUR)
+#   pkg install    parcourir/installer les paquets des dépôts officiels
+#   pkg aur        parcourir/installer les paquets de l'AUR (bascule PKGBUILD)
+#   pkg remove     parcourir/retirer les paquets installés
+#
+# Non-interactif (pour scripts) :
+#   pkg add <pkgs...>      installe s'ils manquent   (pacman -S --needed)
+#   pkg aur-add <pkgs...>  installe depuis l'AUR      (yay  -S --needed)
+#   pkg drop <pkgs...>     retire s'ils sont présents (pacman -Rns)
+#   pkg present <pkgs...>  vrai si tous installés
+#   pkg missing <pkgs...>  vrai si au moins un manque
+#
+# Touches dans le TUI :
+#   tape=filtre flou · Tab=multi-sélection · Entrée=valider · Échap=annuler
+#   alt-p=aperçu on/off · alt-j/k=défiler · alt-d/u=demi-page · alt-b=PKGBUILD (AUR)
+
+set -uo pipefail
+
+command -v fzf >/dev/null 2>&1 || { echo "pkg: fzf requis" >&2; exit 1; }
+command -v yay >/dev/null 2>&1 || { echo "pkg: yay requis" >&2; exit 1; }
+
+# petite notification de fin (remplace omarchy-show-done)
+_done() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a pkg "pkg" "Terminé"
+  echo -e "\033[32m✓ Terminé\033[0m"
+}
+
+# --- réglages fzf communs (repris d'omarchy-pkg-*) ---------------------------
+
+_common_binds=(
+  --multi
+  --preview-label='alt-p: aperçu · alt-j/k: défiler · alt-d/u: demi-page · tab: multi'
+  --preview-label-pos='bottom'
+  --preview-window 'down:65%:wrap'
+  --bind 'alt-p:toggle-preview'
+  --bind 'alt-d:preview-half-page-down,alt-u:preview-half-page-up'
+  --bind 'alt-k:preview-up,alt-j:preview-down'
+)
+
+# --- TUIs interactifs --------------------------------------------------------
+
+_tui_install() { # dépôts officiels
+  local sel
+  sel=$(pacman -Slq | fzf "${_common_binds[@]}" \
+    --preview 'pacman -Sii {1}' \
+    --prompt 'installer (officiel) ❯ ' \
+    --color 'pointer:green,marker:green') || return 0
+  [[ -n $sel ]] || return 0
+  echo "$sel" | tr '\n' ' ' | xargs sudo pacman -S --needed --noconfirm
+  _done
+}
+
+_tui_aur() { # AUR, avec bascule PKGBUILD (alt-b / alt-B)
+  local sel
+  sel=$(yay -Slqa | fzf "${_common_binds[@]}" \
+    --preview 'yay -Siia {1}' \
+    --bind 'alt-b:change-preview:yay -Gpa {1} | tail -n +5' \
+    --bind 'alt-B:change-preview:yay -Siia {1}' \
+    --preview-label='alt-p: aperçu · alt-b/B: PKGBUILD · alt-j/k: défiler · tab: multi' \
+    --prompt 'installer (AUR) ❯ ' \
+    --color 'pointer:green,marker:green') || return 0
+  [[ -n $sel ]] || return 0
+  echo "$sel" | sed 's/^/aur\//' | tr '\n' ' ' | xargs yay -S --needed --noconfirm
+  command -v updatedb >/dev/null 2>&1 && sudo updatedb 2>/dev/null
+  _done
+}
+
+_tui_all() { # officiels + AUR mélangés
+  local sel
+  sel=$( { pacman -Slq; yay -Slqa; } | sort -u | fzf "${_common_binds[@]}" \
+    --preview 'yay -Si {1}' \
+    --prompt 'installer (tous) ❯ ' \
+    --color 'pointer:green,marker:green') || return 0
+  [[ -n $sel ]] || return 0
+  echo "$sel" | tr '\n' ' ' | xargs yay -S --needed --noconfirm
+  _done
+}
+
+_tui_remove() { # paquets installés explicitement
+  local sel
+  sel=$(yay -Qqe | fzf "${_common_binds[@]}" \
+    --preview 'yay -Qi {1}' \
+    --prompt 'retirer ❯ ' \
+    --color 'pointer:red,marker:red') || return 0
+  [[ -n $sel ]] || return 0
+  echo "$sel" | tr '\n' ' ' | xargs sudo pacman -Rns --noconfirm
+  _done
+}
+
+# --- helpers non-interactifs (repris d'omarchy-pkg-add/drop/present/missing) --
+
+_missing() { for p in "$@"; do pacman -Q "$p" &>/dev/null || return 0; done; return 1; }
+_present() { for p in "$@"; do pacman -Q "$p" &>/dev/null || return 1; done; return 0; }
+
+_add() {
+  _missing "$@" && { sudo pacman -S --noconfirm --needed "$@" || exit 1; }
+  for p in "$@"; do pacman -Q "$p" &>/dev/null || {
+    echo -e "\033[31mErreur : « $p » non installé\033[0m" >&2; exit 1; }; done
+}
+
+_aur_add() {
+  _missing "$@" && { yay -S --noconfirm --needed "$@" || exit 1; }
+  for p in "$@"; do pacman -Q "$p" &>/dev/null || {
+    echo -e "\033[31mErreur : « $p » non installé\033[0m" >&2; exit 1; }; done
+}
+
+_drop() {
+  local -A have=(); local -a rm=()
+  while IFS= read -r n; do have[$n]=1; done < <(pacman -Qq)
+  for p in "$@"; do [[ -n ${have[$p]:-} ]] && rm+=("$p"); done
+  (( ${#rm[@]} )) && sudo pacman -Rns --noconfirm "${rm[@]}"
+}
+
+# --- dispatch ----------------------------------------------------------------
+
+case "${1:-}" in
+  ""|tui|all)      _tui_all ;;
+  install|repo)    _tui_install ;;
+  aur)             _tui_aur ;;
+  remove)          _tui_remove ;;
+  add)             shift; _add "$@" ;;
+  aur-add)         shift; _aur_add "$@" ;;
+  drop)            shift; _drop "$@" ;;
+  present)         shift; _present "$@" ;;
+  missing)         shift; _missing "$@" ;;
+  -h|--help|help)  sed -n '2,/^$/p' "$(readlink -f "$0")" | sed 's/^#\( \|$\)//' ;;
+  *)               echo "pkg: sous-commande inconnue « $1 » (pkg --help)" >&2; exit 1 ;;
+esac

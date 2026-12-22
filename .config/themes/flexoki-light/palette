@@ -1,0 +1,13 @@
+# Palette — Flexoki Light, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/flexoki-light/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : ok : accent (pas de vert lisible).
+NOM="Flexoki Light"; MODE=light
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#fffcf0"; fg="#100f0f"; accent="#205ea6"; accent2="#ce5d97"
+muted="#878580"; surface="#cecdc3"; urgent="#d14d41"; warn="#d0772b"; ok="#205ea6"
+sel_bg="#cecdc3"; sel_fg="#100f0f"; cursor="#100f0f"
+c0="#dad8ce"; c1="#d14d41"; c2="#879a39"; c3="#d0a215"; c4="#205ea6"; c5="#ce5d97"; c6="#3aa99f"; c7="#100f0f"
+c8="#878580"; c9="#d14d41"; c10="#879a39"; c11="#d0a215"; c12="#4385be"; c13="#ce5d97"; c14="#3aa99f"; c15="#100f0f"

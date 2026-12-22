@@ -1,0 +1,6 @@
+bitwarden-bin
+heroic-games-launcher-bin
+localsend-bin
+mpvpaper
+spotify
+vesktop

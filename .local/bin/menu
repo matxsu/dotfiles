@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# menu — menus fuzzel du bureau, à la Omarchy sans Omarchy. Créé le 01/12/2026,
+# revu le 02/12/2026 (chantier visuel) : en-tête en fil d'Ariane, sous-titres alignés
+# (raccourci clavier ou état), Échap dans un sous-menu ramène au menu principal,
+# état des interrupteurs affiché, menus Énergie et Raccourcis.
+# Usage : menu [systeme|basculer|fond|theme|minuteurs|verrouillages|capture|presse-papier|
+#               energie|raccourcis|config|session]     sans argument : menu principal.
+# Verrouillages : ouvre l'interface de `verrou` (verrouillages programmés, sessions).
+# Raccourcis niri (bureau.kdl) : Mod+S menu, Mod+Comma config, Mod+Escape session,
+# Mod+Ctrl+V presse-papier, Mod+Shift+W fond. Relancer le raccourci ferme le menu ouvert.
+
+set -uo pipefail
+BIN="$HOME/.local/bin"
+WAYBAR_SCRIPTS="$HOME/.config/waybar/scripts"
+
+# Icônes Nerd Font (codes Unicode, pour ne pas dépendre de l'éditeur).
+I_APPS=$'\U000F003B'  I_SYSTEME=$'\U000F0493' I_BASCULE=$'\U000F0521' I_FOND=$'\U000F02E9'
+I_THEME=$'\U000F03D8' I_MINUT=$'\U000F13AB'   I_CAPTURE=$'\U000F0100' I_CLIP=$'\U000F0147'
+I_CONFIG=$'\U0000F013' I_SESSION=$'\U000F0425'
+I_AUDIO=$'\U000F057E' I_BT=$'\U000F00AF' I_WIFI=$'\U000F05A9' I_CPU=$'\U000F035B'
+I_DND=$'\U000F009B' I_NUIT=$'\U000F0594' I_CAFE=$'\U000F0176' I_BARRE=$'\U000F035C'
+I_SUIV=$'\U000F04AD' I_PREC=$'\U000F04AE' I_HASARD=$'\U000F049D' I_DOSSIER=$'\U000F024F'
+I_ZONE=$'\U000F019F' I_ECRAN=$'\U000F0379' I_FENETRE=$'\U000F05AF'
+I_VERROU=$'\U000F033E' I_VEILLE=$'\U000F0904' I_SORTIE=$'\U000F0343' I_REDEM=$'\U000F0709'
+I_ENERGIE=$'\U000F04C5' I_EQUILIBRE=$'\U000F0F85' I_ECO=$'\U000F0F86' I_BATTERIE=$'\U000F0079'
+I_CLAVIER=$'\U000F030C' I_PIPETTE=$'\U000F020A' I_REC=$'\U000F044A' I_STOP=$'\U000F04DB'
+I_RECHARGER=$'\U000F0450' I_FICHIER=$'\U000F0219' I_VERROUS=$'\U000F097F'
+I_TAILNET=$'\U000F0D3D' I_VPN=$'\U000F0582'
+SEP=' · '
+
+# Fil d'Ariane affiché au-dessus de la saisie (couleur « message » du thème).
+TITRE="Menu"
+# 1 quand le menu principal a été ouvert : Échap dans un sous-menu y ramène.
+RETOUR=0
+
+# entree CLE ICONE LIBELLE [SOUS-TITRE] : une ligne « clé<TAB>affichage ».
+# fuzzel n'affiche que la 2e colonne (--with-nth=2) et renvoie la clé (--accept-nth=1).
+# (largeur comptée en caractères : printf %-15s de bash compte les octets, « é » en vaut 2.)
+colonne() { local s=$1 w=$2; (( ${#s} + 2 > w )) && w=$(( ${#s} + 2 )); printf '%s%*s' "$s" $(( w - ${#s} )) ''; }
+entree() { printf '%s\t%s  %s%s\n' "$1" "$2" "$(colonne "$3" 17)" "${4:-}"; }
+
+# choisir TITRE [MESSAGE] [CLE_PRESELECTIONNEE] < entrées  → clé choisie (vide si Échap).
+choisir() {
+  local entrees n idx=0 msg=$1
+  entrees=$(cat)
+  [[ -n ${2:-} ]] && msg+=$'\n'"$2"
+  if [[ -n ${3:-} ]]; then
+    idx=$(cut -f1 <<< "$entrees" | grep -nxF -- "$3" | cut -d: -f1)
+    idx=$(( ${idx:-1} - 1 ))
+  fi
+  n=$(grep -c . <<< "$entrees"); (( n > 14 )) && n=14
+  fuzzel --dmenu --prompt "❯ " --placeholder "Filtrer…" --mesg "$msg" \
+         --lines "$n" --width 44 --with-nth 2 --accept-nth 1 --match-nth 2 \
+         --select-index "$idx" <<< "$entrees" 2>/dev/null
+}
+
+# Entrées brutes (presse-papier, fichiers) → renvoie la ligne telle quelle.
+choisir_brut() {
+  fuzzel --dmenu --prompt "❯ " --placeholder "Filtrer…" --mesg "$1" --lines 12 --width 64 "${@:2}" 2>/dev/null
+}
+
+# Échap dans un sous-menu : retour au menu principal s'il a été ouvert, sinon sortie.
+retour() { (( RETOUR )) && menu_principal; return 0; }
+
+# Outil en terminal dans une fenêtre flottante (règle app-id « tui-float » dans bureau.kdl).
+tui() { setsid -f kitty --class tui-float "$@" >/dev/null 2>&1; }
+
+# Ouvre un fichier de config dans vim (nvim en secours).
+editer() {
+  local ed
+  ed=$(command -v vim || command -v nvim)
+  setsid -f kitty "$ed" "$1" >/dev/null 2>&1
+}
+
+etat() { if "$@" >/dev/null 2>&1; then echo "activé"; else echo "désactivé"; fi; }
+
+menu_principal() {
+  RETOUR=1; TITRE="Menu"
+  local c
+  c=$({ entree apps "$I_APPS" Applications "Super+Espace"
+        entree systeme "$I_SYSTEME" Système "audio, bluetooth, wifi"
+        entree basculer "$I_BASCULE" Basculer "interrupteurs"
+        entree fond "$I_FOND" "Fond d'écran" "Super+Maj+W"
+        entree theme "$I_THEME" Thème "Super+Ctrl+Maj+Espace"
+        entree minuteurs "$I_MINUT" Minuteurs "Super+Alt+M"
+        entree verrouillages "$I_VERROUS" Verrouillages "programmés, sessions"
+        entree capture "$I_CAPTURE" Capture "Impr, Super+Ctrl+C"
+        entree presse-papier "$I_CLIP" Presse-papier "Super+Ctrl+V"
+        entree energie "$I_ENERGIE" Énergie "profil, batterie"
+        entree raccourcis "$I_CLAVIER" Raccourcis "toutes les touches"
+        entree config "$I_CONFIG" Configuration "Super+Virgule"
+        entree session "$I_SESSION" Session "Super+Échap"; } | choisir "Menu du bureau")
+  case $c in
+    apps)          setsid -f fuzzel >/dev/null 2>&1 ;;
+    systeme)       menu_systeme ;;
+    basculer)      menu_basculer ;;
+    fond)          menu_fond ;;
+    theme)         "$BIN/theme" menu ;;
+    minuteurs)     "$BIN/minuteur" menu ;;
+    verrouillages) tui "$BIN/verrou" ;;
+    capture)       menu_capture ;;
+    presse-papier) menu_presse_papier ;;
+    energie)       menu_energie ;;
+    raccourcis)    menu_raccourcis ;;
+    config)        menu_config ;;
+    session)       menu_session ;;
+  esac
+}
+
+menu_systeme() {
+  # Wifi, Bluetooth, Tailscale, VPN : menus fuzzel (scripts wifi, bt, tailnet, vpn) ;
+  # nmtui et bluetui restent accessibles par leur entrée « Avancé ».
+  case $({ entree audio "$I_AUDIO" Audio "wiremix"
+           entree wifi "$I_WIFI" Wifi "réseaux, QR code, point d'accès"
+           entree bluetooth "$I_BT" Bluetooth "appareils, batterie, profils"
+           entree tailscale "$I_TAILNET" Tailscale "appareils, SSH, exit node"
+           entree vpn "$I_VPN" VPN "connexions, import"
+           entree moniteur "$I_CPU" Moniteur "btop"; } | choisir "Menu › Système") in
+    audio)     tui wiremix ;;
+    wifi)      "$BIN/wifi" ;;
+    bluetooth) "$BIN/bt" ;;
+    tailscale) "$BIN/tailnet" ;;
+    vpn)       "$BIN/vpn" ;;
+    moniteur)  tui btop ;;
+    *)         retour ;;
+  esac
+}
+
+menu_basculer() {
+  local dnd nuit veille
+  dnd=$(etat eval 'makoctl mode | grep -qx do-not-disturb')
+  nuit=$(etat pgrep -x wlsunset)
+  veille=$(etat eval '! pgrep -x hypridle >/dev/null')
+  case $({ entree dnd "$I_DND" "Ne pas déranger" "$dnd"
+           entree veilleuse "$I_NUIT" Veilleuse "$nuit"
+           entree anti-veille "$I_CAFE" Anti-veille "$veille"
+           entree barre "$I_BARRE" Barre "afficher / masquer"; } | choisir "Menu › Basculer") in
+    dnd)         "$BIN/bascule" dnd ;;
+    veilleuse)   "$BIN/bascule" veilleuse ;;
+    anti-veille) "$BIN/bascule" anti-veille ;;
+    barre)       "$BIN/bascule" barre ;;
+    *)           retour ;;
+  esac
+}
+
+menu_fond() {
+  local c actuel
+  actuel=$("$BIN/fond" actuel 2>/dev/null); actuel=${actuel##*/}
+  c=$({ entree suivant "$I_SUIV" Suivant "Super+Ctrl+Maj+→"
+        entree precedent "$I_PREC" Précédent "Super+Ctrl+Maj+←"
+        entree hasard "$I_HASARD" Aléatoire
+        entree choisir "$I_DOSSIER" Choisir "dans ~/Pictures/Wallpapers"; } \
+      | choisir "Menu › Fond d'écran" "Actuel : ${actuel:-aucun}")
+  case $c in
+    suivant)   "$BIN/fond" next ;;
+    precedent) "$BIN/fond" prev ;;
+    hasard)    "$BIN/fond" random ;;
+    choisir)
+      c=$("$BIN/fond" liste | choisir_brut "Menu › Fond d'écran › Choisir")
+      [[ -n $c ]] && "$BIN/fond" "$c" ;;
+    *)         retour ;;
+  esac
+}
+
+# Enregistrement d'écran (wf-recorder, si installé) : écran qui a le focus, sans son.
+enregistrer() {
+  local sortie dossier="${XDG_VIDEOS_DIR:-$HOME/Videos}"
+  mkdir -p "$dossier"
+  sortie=$(niri msg -j focused-output 2>/dev/null | jq -r '.name // empty')
+  setsid -f wf-recorder ${sortie:+-o "$sortie"} -f "$dossier/ecran-$(date +%Y%m%d-%H%M%S).mp4" >/dev/null 2>&1
+  sleep 0.5; pkill -RTMIN+8 -x waybar 2>/dev/null
+  notify-send -a bureau -t 2500 "Enregistrement" "En cours ; clic sur le témoin rouge de la barre pour arrêter"
+}
+
+menu_capture() {
+  local c enr=0
+  pgrep -x wf-recorder >/dev/null && enr=1
+  c=$({ entree zone "$I_ZONE" Zone "Impr"
+        entree ecran "$I_ECRAN" Écran "Ctrl+Impr"
+        entree fenetre "$I_FENETRE" Fenêtre "Alt+Impr"
+        if (( enr )); then entree arreter "$I_STOP" "Arrêter" "l'enregistrement en cours"
+        elif command -v wf-recorder >/dev/null; then entree enregistrer "$I_REC" Enregistrer "vidéo de l'écran"; fi
+        command -v hyprpicker >/dev/null && entree pipette "$I_PIPETTE" Pipette "couleur → presse-papier"
+      } | choisir "Menu › Capture")
+  [[ -n $c ]] && sleep 0.2   # laisse fuzzel disparaître avant la capture
+  case $c in
+    zone)        niri msg action screenshot ;;
+    ecran)       niri msg action screenshot-screen ;;
+    fenetre)     niri msg action screenshot-window ;;
+    enregistrer) enregistrer ;;
+    arreter)     "$WAYBAR_SCRIPTS/indicateur" enregistrement arreter ;;
+    pipette)     c=$(hyprpicker -a 2>/dev/null) && notify-send -a bureau -t 2500 "Pipette" "$c copié" ;;
+    *)           retour ;;
+  esac
+}
+
+# cliphist : « id<TAB>contenu » ; seul le contenu est affiché, la ligne entière est décodée.
+menu_presse_papier() {
+  local c
+  c=$(cliphist list | choisir_brut "Menu › Presse-papier" --with-nth 2)
+  if [[ -n $c ]]; then printf '%s' "$c" | cliphist decode | wl-copy; else retour; fi
+}
+
+# ── Énergie : profils power-profiles-daemon et état de la batterie ──────────────
+
+batterie() {
+  local b=/sys/class/power_supply/BAT0 cap statut temps
+  [[ -r $b/capacity ]] || { echo "Pas de batterie"; return; }
+  cap=$(<"$b/capacity"); statut=$(<"$b/status")
+  case $statut in
+    Discharging)    statut="sur batterie" ;;
+    Charging)       statut="en charge" ;;
+    Full)           statut="pleine" ;;
+    "Not charging") statut="branchée, charge en pause" ;;
+  esac
+  temps=$(upower -i /org/freedesktop/UPower/devices/battery_BAT0 2>/dev/null \
+          | awk -F: '/time to (empty|full)/ {gsub(/^ +/, "", $2); print $2; exit}' \
+          | sed 's/hours\?/h/; s/minutes\?/min/; s/\./,/')
+  echo "Batterie $cap %$SEP$statut${temps:+$SEP$temps}"
+}
+
+details_batterie() {
+  local b=/sys/class/power_supply/BAT0 sante="?" cycles="?" puissance="?"
+  [[ -r $b/energy_full_design ]] && sante=$(( $(<"$b/energy_full") * 100 / $(<"$b/energy_full_design") ))
+  [[ -r $b/cycle_count ]] && cycles=$(<"$b/cycle_count")
+  [[ -r $b/power_now ]] && puissance=$(awk '{printf "%.1f", $1 / 1e6}' "$b/power_now")
+  notify-send -a bureau "Batterie" "$(batterie)
+Santé : $sante % de la capacité d'origine
+Cycles : $cycles  ·  puissance : $puissance W"
+}
+
+menu_energie() {
+  local actuel c p
+  local -A nom=([performance]=Performance [balanced]=Équilibré [power-saver]=Économie)
+  local -A ico=([performance]=$I_ENERGIE [balanced]=$I_EQUILIBRE [power-saver]=$I_ECO)
+  actuel=$(powerprofilesctl get 2>/dev/null)
+  c=$({ for p in $(powerprofilesctl list 2>/dev/null | sed -n 's/^[* ] *\([a-z-]*\):$/\1/p'); do
+          entree "$p" "${ico[$p]:-$I_ENERGIE}" "${nom[$p]:-$p}" "$([[ $p == "$actuel" ]] && echo actuel)"
+        done
+        entree details "$I_BATTERIE" Batterie "santé, cycles, puissance"; } \
+      | choisir "Menu › Énergie" "$(batterie)" "$actuel")
+  case $c in
+    details) details_batterie ;;
+    "")      retour ;;
+    *)       powerprofilesctl set "$c" && notify-send -a bureau -t 2500 "Énergie" "Profil : ${nom[$c]:-$c}" ;;
+  esac
+}
+
+# ── Raccourcis : liste cherchable des touches niri (config.kdl puis bureau.kdl) ──
+
+raccourcis() {
+  awk '
+    /^binds *\{/ { dans = 1; next }
+    dans && /^\}/ { dans = 0 }
+    dans && /^[ \t]+[A-Za-z0-9_+]+[ \t].*\{/ {
+      touche = $1
+      if ($0 ~ /hotkey-overlay-title=null/) next
+      titre = ""
+      if (match($0, /hotkey-overlay-title="[^"]*"/)) titre = substr($0, RSTART + 22, RLENGTH - 23)
+      if (titre == "") {
+        action = $0; sub(/^[^{]*\{ */, "", action); sub(/ *;? *\} *$/, "", action)
+        gsub(/"/, "", action); titre = action
+      }
+      if (!(touche in vu)) ordre[++n] = touche
+      vu[touche] = titre
+    }
+    END { for (i = 1; i <= n; i++) printf "%s\t%s\n", ordre[i], vu[ordre[i]] }
+  ' "$HOME/.config/niri/config.kdl" "$HOME/.config/niri/bureau.kdl" 2>/dev/null \
+  | sed 's/Mod+/Super+/; s/Shift+/Maj+/g; s/+Comma\t/+Virgule\t/; s/+Period\t/+Point\t/;
+         s/+Space\t/+Espace\t/; s/+Escape\t/+Échap\t/; s/+Return\t/+Entrée\t/;
+         s/+Left\t/+←\t/; s/+Right\t/+→\t/; s/+Up\t/+↑\t/; s/+Down\t/+↓\t/; s/^Print\t/Impr\t/;
+         s/+Print\t/+Impr\t/; s/+Slash\t/+\/\t/; s/+Delete\t/+Suppr\t/;
+         s/XF86AudioRaiseVolume/Volume +/; s/XF86AudioLowerVolume/Volume −/; s/XF86AudioMicMute/Micro muet/;
+         s/XF86AudioMute/Muet/; s/XF86MonBrightnessUp/Luminosité +/; s/XF86MonBrightnessDown/Luminosité −/;
+         s/XF86Audio/Média /; s/\tspawn\(-sh\)\? /\t/'
+}
+
+menu_raccourcis() {
+  local c
+  c=$(raccourcis | while IFS=$'\t' read -r t a; do printf '%s  %s%s\n' "$I_CLAVIER" "$(colonne "$t" 24)" "$a"; done \
+      | choisir_brut "Menu › Raccourcis" --width 72)
+  [[ -n $c ]] || retour
+}
+
+menu_config() {
+  local c n
+  c=$({ for n in niri bureau waybar "waybar (style)" mako hypridle hyprlock kitty fuzzel vim zsh tmux; do
+          entree "$n" "$I_FICHIER" "$n"
+        done
+        entree recharger "$I_RECHARGER" Recharger "barre et notifications"; } | choisir "Menu › Configuration")
+  case $c in
+    niri)             editer "$HOME/.config/niri/config.kdl" ;;
+    bureau)           editer "$HOME/.config/niri/bureau.kdl" ;;
+    waybar)           editer "$HOME/.config/waybar/config.jsonc" ;;
+    "waybar (style)") editer "$HOME/.config/waybar/style.css" ;;
+    mako)             editer "$HOME/.config/themes/modeles/mako" ;;
+    hypridle)         editer "$HOME/.config/hypr/hypridle.conf" ;;
+    hyprlock)         editer "$HOME/.config/hypr/hyprlock.conf" ;;
+    kitty)            editer "$HOME/.config/kitty/kitty.conf" ;;
+    fuzzel)           editer "$HOME/.config/fuzzel/fuzzel.ini" ;;
+    vim)              editer "$HOME/.config/vim/vimrc" ;;
+    zsh)              editer "$HOME/.config/zsh/omarchy-steal.zsh" ;;
+    tmux)             editer "$HOME/.config/tmux/tmux.conf" ;;
+    recharger)        makoctl reload; pkill -SIGUSR2 -x waybar ;;
+    *)                retour ;;
+  esac
+}
+
+allume_depuis() {
+  local s
+  s=$(cut -d. -f1 /proc/uptime)
+  printf 'Allumé depuis %d h %02d' $(( s / 3600 )) $(( s % 3600 / 60 ))
+}
+
+menu_session() {
+  case $({ entree verrouiller "$I_VERROU" Verrouiller
+           entree veille "$I_VEILLE" Veille
+           entree deconnexion "$I_SORTIE" Déconnexion "quitter niri"
+           entree redemarrer "$I_REDEM" Redémarrer
+           entree eteindre "$I_SESSION" Éteindre; } | choisir "Menu › Session" "$(allume_depuis)") in
+    verrouiller) pidof hyprlock >/dev/null || setsid -f hyprlock ;;
+    veille)      pidof hyprlock >/dev/null || setsid -f hyprlock; sleep 1; systemctl suspend ;;
+    deconnexion) niri msg action quit --skip-confirmation ;;
+    redemarrer)  systemctl reboot ;;
+    eteindre)    systemctl poweroff ;;
+    *)           retour ;;
+  esac
+}
+
+# Comme Omarchy : relancer le raccourci pendant qu'un menu est ouvert le ferme.
+if pgrep -x fuzzel >/dev/null; then pkill -x fuzzel; exit 0; fi
+
+case "${1:-}" in
+  "")            menu_principal ;;
+  systeme)       menu_systeme ;;
+  basculer)      menu_basculer ;;
+  fond)          menu_fond ;;
+  theme)         "$BIN/theme" menu ;;
+  minuteurs)     "$BIN/minuteur" menu ;;
+  verrouillages) tui "$BIN/verrou" ;;
+  capture)       menu_capture ;;
+  presse-papier) menu_presse_papier ;;
+  energie)       menu_energie ;;
+  raccourcis)    menu_raccourcis ;;
+  config)        menu_config ;;
+  session)       menu_session ;;
+  _raccourcis)   raccourcis ;;   # liste brute (tests)
+  *) echo "Usage : menu [systeme|basculer|fond|theme|minuteurs|verrouillages|capture|presse-papier|energie|raccourcis|config|session]" >&2; exit 1 ;;
+esac

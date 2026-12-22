@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# dojo — entraînement OFFLINE alphabet OTAN (NATO) + Morse, pour terminal.
+# Zéro dépendance (stdlib only). Répétition pondérée : ce que tu rates revient plus souvent.
+#
+# Usage :
+#   dojo              menu
+#   dojo nato         réflexe OTAN (lettre -> mot)
+#   dojo nato-rev     inverse (mot -> lettre)
+#   dojo decode       Morse : code -> lettre (chronométré, CPM/WPM)
+#   dojo encode       Morse : lettre -> code
+#   dojo mix          mélange NATO + Morse
+#   dojo listen       écoute Morse (audio, si `cw` d'unixcw est installé)
+#   dojo cheat        aide-mémoire complet (table OTAN + Morse)
+#   dojo tree         arbre binaire de décodage Morse
+#
+# Astuce vol : ouvre `dojo tree` dans une fenêtre et `dojo decode` dans l'autre (Mod+R pour 50/50).
+
+import random, sys, time, os, shutil, json
+
+STATE = os.path.expanduser("~/.local/state/dojo.json")
+
+NATO = {
+    "A":"Alfa","B":"Bravo","C":"Charlie","D":"Delta","E":"Echo","F":"Foxtrot",
+    "G":"Golf","H":"Hotel","I":"India","J":"Juliett","K":"Kilo","L":"Lima",
+    "M":"Mike","N":"November","O":"Oscar","P":"Papa","Q":"Quebec","R":"Romeo",
+    "S":"Sierra","T":"Tango","U":"Uniform","V":"Victor","W":"Whiskey","X":"Xray",
+    "Y":"Yankee","Z":"Zulu",
+}
+MORSE = {
+    "A":".-","B":"-...","C":"-.-.","D":"-..","E":".","F":"..-.","G":"--.","H":"....",
+    "I":"..","J":".---","K":"-.-","L":".-..","M":"--","N":"-.","O":"---","P":".--.",
+    "Q":"--.-","R":".-.","S":"...","T":"-","U":"..-","V":"...-","W":".--","X":"-..-",
+    "Y":"-.--","Z":"--..","0":"-----","1":".----","2":"..---","3":"...--","4":"....-",
+    "5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+}
+
+# --- couleurs ---------------------------------------------------------------
+def c(code, s): return f"\033[{code}m{s}\033[0m"
+G = lambda s: c("32", s); R = lambda s: c("31", s); Y = lambda s: c("1;33", s)
+B = lambda s: c("1;36", s); M = lambda s: c("1;35", s); DIM = lambda s: c("2", s)
+def clear(): print("\033[H\033[J", end="")
+
+# --- mémoire des ratés (répétition pondérée, style Leitner) ------------------
+def load_state():
+    try:
+        with open(STATE) as f: return json.load(f)
+    except Exception:
+        return {}
+def save_state(st):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    try:
+        with open(STATE, "w") as f: json.dump(st, f)
+    except Exception: pass
+
+def weighted_key(keys, misses):
+    # les items souvent ratés ont plus de poids (min 1)
+    weights = [1 + 3*misses.get(k, 0) for k in keys]
+    return random.choices(keys, weights=weights, k=1)[0]
+
+def bump(misses, key, wrong):
+    if wrong: misses[key] = misses.get(key, 0) + 1
+    elif misses.get(key, 0) > 0: misses[key] -= 1  # décroît quand maîtrisé
+
+# --- drills -----------------------------------------------------------------
+def drill(prompt_fn, check_fn, keys, misses_key, title, timed=False):
+    st = load_state(); misses = st.get(misses_key, {})
+    clear(); print(B(f"=== {title} ==="))
+    print(DIM("Entrée vide = réponse/skip · Ctrl-C = quitter\n"))
+    combo = best = total = correct = 0
+    t0 = time.time()
+    try:
+        while True:
+            k = weighted_key(keys, misses)
+            q, expected = prompt_fn(k)
+            ans = input(q).strip()
+            total += 1
+            if check_fn(ans, expected):
+                combo += 1; correct += 1; best = max(best, combo)
+                bump(misses, k, False)
+                print(G(f"  ✔  combo {combo}"))
+            else:
+                bump(misses, k, True); combo = 0
+                print(R(f"  ✘  c'était : {expected}"))
+    except (KeyboardInterrupt, EOFError):
+        pass
+    dt = time.time() - t0
+    st[misses_key] = misses; save_state(st)
+    print("\n" + B("── bilan ──"))
+    print(f"  réponses  : {total}   justes : {G(str(correct))}   ratées : {R(str(total-correct))}")
+    if total: print(f"  précision : {100*correct/total:.0f}%   meilleur combo : {Y(str(best))}")
+    if timed and correct:
+        cpm = correct / (dt/60)
+        print(f"  vitesse   : {cpm:.0f} caractères/min  (~{cpm/5:.0f} WPM)")
+    worst = sorted(misses.items(), key=lambda x:-x[1])[:5]
+    worst = [f"{k}×{v}" for k,v in worst if v>0]
+    if worst: print("  à revoir  : " + ", ".join(worst))
+    input("\nEntrée pour revenir au menu…")
+
+def m_nato():      drill(lambda k:(f"OTAN  {M(k)}  → mot : ", NATO[k]),
+                        lambda a,e: a.lower()==e.lower(), list(NATO), "miss_nato",
+                        "RÉFLEXE OTAN (lettre → mot)")
+def m_nato_rev():  drill(lambda k:(f"OTAN  {M(NATO[k])}  → lettre : ", k),
+                        lambda a,e: a.upper()==e, list(NATO), "miss_nato",
+                        "OTAN inversé (mot → lettre)")
+def m_decode():    drill(lambda k:(f"MORSE  {Y(MORSE[k])}  → caractère : ", k),
+                        lambda a,e: a.upper()==e, list(MORSE), "miss_morse",
+                        "DÉCODAGE MORSE (code → caractère)", timed=True)
+def m_encode():    drill(lambda k:(f"MORSE  {B(k)}  → code (. et -) : ", MORSE[k]),
+                        lambda a,e: a.strip()==e, list(MORSE), "miss_morse",
+                        "ENCODAGE MORSE (caractère → code)")
+def m_mix():
+    st = load_state(); misses = st.get("miss_mix", {})
+    modes = [
+        lambda k:(f"OTAN  {M(k)}  → mot : ", NATO[k], lambda a,e:a.lower()==e.lower()),
+        lambda k:(f"MORSE {Y(MORSE[k])}  → caractère : ", k, lambda a,e:a.upper()==e),
+    ]
+    clear(); print(B("=== MÉLANGE OTAN + MORSE ===")); print(DIM("Ctrl-C = quitter\n"))
+    combo=best=total=correct=0
+    try:
+        while True:
+            k = random.choice(list(NATO))
+            q,e,chk = random.choice(modes)(k)
+            a=input(q).strip(); total+=1
+            if chk(a,e): combo+=1; correct+=1; best=max(best,combo); print(G(f"  ✔  combo {combo}"))
+            else: combo=0; print(R(f"  ✘  c'était : {e}"))
+    except (KeyboardInterrupt, EOFError): pass
+    print("\n"+B("── bilan ──"))
+    if total: print(f"  précision {100*correct/total:.0f}%  · meilleur combo {Y(str(best))}")
+    input("\nEntrée…")
+
+def m_listen():
+    if not shutil.which("cw"):
+        print(R("`cw` (paquet unixcw) n'est pas installé."))
+        print("Installe-le avant le vol :  " + Y("sudo pacman -S unixcw"))
+        input("\nEntrée…"); return
+    clear(); print(B("=== ÉCOUTE MORSE (audio) ===")); print(DIM("Ctrl-C = quitter\n"))
+    correct=total=0
+    try:
+        while True:
+            k = random.choice(list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+            os.system(f"echo {k} | cw -w 15 -t 650 >/dev/null 2>&1")
+            a = input("  entendu → ").strip().upper(); total+=1
+            if a==k: correct+=1; print(G("  ✔"))
+            else: print(R(f"  ✘  c'était {k}"))
+    except (KeyboardInterrupt, EOFError): pass
+    if total: print("\n"+B(f"précision {100*correct/total:.0f}%"))
+    input("\nEntrée…")
+
+def cheat():
+    clear(); print(B("AIDE-MÉMOIRE — OTAN & MORSE\n"))
+    tips = {"A":"opposé de N","N":"opposé de A","V":"Beethoven (ta-ta-ta-TAAA)","C":"Co-ca Co-la",
+            "O":"3 traits (SOS)","S":"3 points","E":"le plus court","T":"1 trait"}
+    print(DIM("Lettre  OTAN        Morse     astuce"))
+    for k in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        print(f"  {M(k)}     {NATO[k]:<10}  {Y(MORSE[k]):<14} {DIM(tips.get(k,''))}")
+    print(DIM("\nChiffres (5 symboles, progression géométrique) :"))
+    for k in "1234567890":
+        print(f"  {B(k)}  {Y(MORSE[k])}")
+    input("\nEntrée…")
+
+def tree():
+    clear(); print(B("ARBRE BINAIRE MORSE — point = gauche, trait = droite\n"))
+    print(DIM("Ex: -.-.  →  T(-) N(.) K(-) C(.)  = C\n"))
+    print(r"""              ( début )
+             .  /      \  -
+              [E]        [T]
+           .  / \ -   .  / \ -
+          [I]   [A]  [N]   [M]
+         ./ \-  ./\- ./\-  ./ \-
+        [S] [U][R][W][D][K][G]  [O]
+        /\  /   /   /  /\  /\   /\
+       H V  F   L   P  B X C Y  --  --""")
+    input("\nEntrée…")
+
+MENU = [
+    ("Réflexe OTAN  (lettre → mot)", m_nato),
+    ("OTAN inversé  (mot → lettre)", m_nato_rev),
+    ("Décodage Morse (code → lettre, chrono)", m_decode),
+    ("Encodage Morse (lettre → code)", m_encode),
+    ("Mélange total OTAN + Morse", m_mix),
+    ("Écoute Morse (audio, unixcw)", m_listen),
+    ("Aide-mémoire (table)", cheat),
+    ("Arbre binaire de décodage", tree),
+]
+
+def menu():
+    while True:
+        clear(); print(B("🥋  DOJO — OTAN & MORSE  (offline)\n"))
+        for i,(label,_) in enumerate(MENU,1): print(f"  {Y(str(i))}. {label}")
+        print(f"  {Y('q')}. quitter")
+        try:
+            ch = input("\n  choix : ").strip().lower()
+        except EOFError:
+            return
+        if ch in ("q","quit","exit"): print("Bon vol, guerrier. ✈️"); return
+        if ch.isdigit() and 1<=int(ch)<=len(MENU): MENU[int(ch)-1][1]()
+
+ARGS = {"nato":m_nato,"nato-rev":m_nato_rev,"decode":m_decode,"encode":m_encode,
+        "mix":m_mix,"listen":m_listen,"cheat":cheat,"tree":tree}
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv)>1 and sys.argv[1] in ARGS: ARGS[sys.argv[1]]()
+        else: menu()
+    except (KeyboardInterrupt, EOFError):
+        print("\nRepose-toi, guerrier.")

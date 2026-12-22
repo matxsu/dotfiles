@@ -1,0 +1,5 @@
+# Modèle de ~/.config/zsh/local.zsh (copier sans « .exemple », ne pas versionner).
+# Alias et fonctions propres à un poste ; chargé après les autres modules.
+
+# alias exegol='sudo -E $HOME/.local/bin/exegol'
+# alias vpn='sudo wg-quick up ~/vpn/maison.conf'

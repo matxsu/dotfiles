@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# nouvelle-cle-gpg — création guidée d'une identité OpenPGP « propre ».
+#
+# Architecture produite :
+#   clé primaire ed25519, usage [C] seul (certifier : créer/prolonger/révoquer
+#   des sous-clés, signer d'autres clés). Elle ne quitte JAMAIS la RAM et la
+#   sauvegarde hors ligne : le portable n'en garde qu'un « bout » (sec#).
+#     ├─ sous-clé [S] ed25519  : signer (fichiers, courriels, tags)
+#     ├─ sous-clé [E] cv25519  : chiffrer (fichiers, pass, courriels)
+#     └─ sous-clé [A] ed25519  : s'authentifier (SSH via gpg-agent, YubiKey...)
+#   expiration par défaut : 2 ans (filet de sécurité ; on la prolonge).
+#
+# Déroulé (chaque étape demande confirmation ; rien n'est fait sans « o ») :
+#   1. trousseau TEMPORAIRE en RAM ($XDG_RUNTIME_DIR, tmpfs) ;
+#   2. clé primaire, 3. sous-clés (gpg demande la phrase de passe par pinentry) ;
+#   4. sauvegarde HORS LIGNE (clé USB...) : secrets complets, sous-clés seules,
+#      clé publique, certificat de révocation, paperkey si installé ;
+#   5. vérification de la sauvegarde (ré-import dans un 2e trousseau jetable) ;
+#   6. import dans ~/.gnupg de la clé publique + sous-clés SEULEMENT ;
+#   7. test signature/chiffrement ; 8. effacement du trousseau temporaire.
+#
+# Usage : nouvelle-cle-gpg [--simulation] [-h]
+#   --simulation : affiche les commandes sans rien exécuter.
+
+set -euo pipefail
+umask 077
+
+SIMU=0
+JOUR=$(date +%Y-%m-%d)
+
+aide() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+erreur() { printf '\nErreur : %s\n' "$*" >&2; exit 1; }
+info() { printf '  %s\n' "$*"; }
+etape() { printf '\n== Étape %s : %s ==\n' "$1" "$2"; }
+confirmer() {
+	local r
+	read -r -p "  $1 [o/N] " r
+	[[ $r == [oOyY]* ]]
+}
+demander() { # demander <question> <défaut> -> réponse sur stdout
+	local r
+	read -r -p "  $1 [$2] : " r
+	printf '%s' "${r:-$2}"
+}
+lancer() { # affiche la commande, puis l'exécute (sauf en simulation)
+	printf '    $ %s\n' "$*"
+	if ((SIMU)); then return 0; fi
+	"$@"
+}
+
+case ${1:-} in
+-h | --aide) aide; exit 0 ;;
+--simulation) SIMU=1 ;;
+"") ;;
+*) erreur "option inconnue : $1 (voir --aide)" ;;
+esac
+
+# --- Préalables --------------------------------------------------------------
+etape 0 "Préalables"
+command -v gpg >/dev/null || erreur "gpg absent (paquet gnupg)."
+VERSION=$(gpg --version | awk 'NR==1{print $3}')
+[[ $(printf '%s\n2.2.0\n' "$VERSION" | sort -V | head -n1) == 2.2.0 ]] || erreur "GnuPG $VERSION trop ancien (2.2 minimum)."
+info "GnuPG $VERSION"
+[[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR ]] || erreur "XDG_RUNTIME_DIR absent (lancer depuis la session graphique ou un login normal)."
+[[ $(findmnt -no FSTYPE --target "$XDG_RUNTIME_DIR") == tmpfs ]] || erreur "$XDG_RUNTIME_DIR n'est pas en RAM (tmpfs) : abandon."
+info "Trousseau temporaire : en RAM sous $XDG_RUNTIME_DIR (tmpfs)"
+PINENTRY=/usr/bin/pinentry-gnome3
+[[ -x $PINENTRY ]] || PINENTRY=/usr/bin/pinentry
+info "Saisie des phrases de passe : $PINENTRY"
+command -v paperkey >/dev/null && PAPERKEY=1 || PAPERKEY=0
+((PAPERKEY)) && info "paperkey présent : une sauvegarde imprimable sera produite." ||
+	info "paperkey absent (facultatif : sudo pacman -S paperkey)."
+
+# --- Questions ---------------------------------------------------------------
+etape 1 "Identité et paramètres"
+info "Nom affiché dans la clé : vrai nom ou pseudonyme, c'est un choix (il sera public)."
+NOM=$(demander "Nom" "$(git config --get user.name 2>/dev/null || echo "")")
+EMAIL=$(demander "Courriel" "$(git config --get user.email 2>/dev/null || echo "")")
+[[ -n $NOM && $NOM != *[\<\>]* ]] || erreur "nom vide ou invalide."
+[[ $EMAIL =~ ^[^@[:space:]\<\>]+@[^@[:space:]\<\>]+\.[^@[:space:]\<\>]+$ ]] || erreur "courriel invalide : $EMAIL"
+EXP=$(demander "Expiration (ex. 2y, 18m, 365d)" "2y")
+[[ $EXP =~ ^[1-9][0-9]*[dwmy]$ ]] || erreur "expiration invalide : $EXP"
+UID_COMPLET="$NOM <$EMAIL>"
+
+if gpg --list-secret-keys --with-colons "<$EMAIL>" >/dev/null 2>&1; then
+	info "ATTENTION : ~/.gnupg contient déjà une clé secrète pour <$EMAIL>."
+	confirmer "En créer une nouvelle quand même ?" || { info "Abandon."; exit 0; }
+fi
+
+info ""
+info "Dossier de SAUVEGARDE HORS LIGNE : idéalement une clé USB chiffrée (LUKS)"
+info "dédiée, montée juste pour l'occasion. Elle contiendra la clé primaire."
+SAUV_RACINE=$(demander "Dossier de sauvegarde" "/run/media/$USER/")
+SAUV_RACINE=${SAUV_RACINE/#\~/$HOME}
+[[ -d $SAUV_RACINE && -w $SAUV_RACINE ]] || erreur "$SAUV_RACINE n'existe pas ou n'est pas accessible en écriture."
+SOURCE=$(findmnt -no SOURCE --target "$SAUV_RACINE")
+SOURCE=${SOURCE%%\[*}
+AMOVIBLE=$(lsblk -sno RM,TRAN "$SOURCE" 2>/dev/null | awk '$1==1 || $2=="usb" {print "oui"; exit}')
+CHIFFRE=$(lsblk -sno TYPE "$SOURCE" 2>/dev/null | grep -qx crypt && echo oui || echo non)
+info "Support : $SOURCE — amovible : ${AMOVIBLE:-non} — chiffré (LUKS) : $CHIFFRE"
+if [[ ${AMOVIBLE:-non} != oui ]]; then
+	info "ATTENTION : ce dossier est sur un disque INTERNE. Toute l'idée est que la"
+	info "clé primaire vive HORS du portable. Continue seulement pour un essai."
+	r=$(demander "Taper JE COMPRENDS pour continuer quand même" "non")
+	[[ $r == "JE COMPRENDS" ]] || { info "Abandon, rien n'a été créé."; exit 0; }
+fi
+[[ $CHIFFRE == oui ]] || info "Conseil : support non chiffré ; les secrets exportés restent protégés par la phrase de passe, mais un support LUKS ajoute une barrière."
+
+echo
+info "Récapitulatif :"
+info "  identité   : $UID_COMPLET"
+info "  primaire   : ed25519 [C], expire dans $EXP"
+info "  sous-clés  : ed25519 [S], cv25519 [E], ed25519 [A], expirent dans $EXP"
+info "  sauvegarde : $SAUV_RACINE/gpg-<empreinte>-$JOUR/"
+((SIMU)) && info "  MODE SIMULATION : aucune commande ne sera exécutée."
+confirmer "Lancer la création ?" || { info "Abandon, rien n'a été créé."; exit 0; }
+
+# --- Trousseau temporaire ----------------------------------------------------
+etape 2 "Trousseau temporaire en RAM"
+TMP="" TMP_VERIF=""
+nettoyer() {
+	for h in "$TMP" "$TMP_VERIF"; do
+		[[ -n $h && -d $h ]] || continue
+		gpgconf --homedir "$h" --kill all 2>/dev/null || true
+		gpgconf --homedir "$h" --remove-socketdir 2>/dev/null || true
+		rm -rf -- "$h"
+	done
+}
+trap nettoyer EXIT
+if ((SIMU)); then
+	TMP="$XDG_RUNTIME_DIR/nouvelle-cle-gpg.XXXXXX"
+	info "[simulation] mktemp -d $TMP"
+	TMP=""
+	G_HOME='$TMP'
+else
+	TMP=$(mktemp -d "$XDG_RUNTIME_DIR/nouvelle-cle-gpg.XXXXXX")
+	G_HOME=$TMP
+	[[ -f $HOME/.gnupg/gpg.conf ]] && cp "$HOME/.gnupg/gpg.conf" "$TMP/gpg.conf"
+	printf 'pinentry-program %s\nno-allow-external-cache\n' "$PINENTRY" >"$TMP/gpg-agent.conf"
+	info "Créé : $TMP (effacé automatiquement à la fin, même en cas d'erreur)"
+fi
+G() { lancer gpg --homedir "$G_HOME" "$@"; }
+
+# --- Clé primaire ------------------------------------------------------------
+etape 3 "Clé primaire (certification seule)"
+info "gpg va demander une PHRASE DE PASSE : longue, unique, mémorisée (ex. genphrase 7)."
+info "Elle protège toutes les sous-clés. Ne la note que sur le support de sauvegarde papier."
+confirmer "Créer la clé primaire ?" || exit 0
+G --quick-generate-key "$UID_COMPLET" ed25519 cert "$EXP"
+if ((SIMU)); then
+	FPR="EMPREINTE_DE_LA_CLE_SUR_40_CARACTERES"
+else
+	FPR=$(gpg --homedir "$TMP" --list-secret-keys --with-colons "<$EMAIL>" | awk -F: '/^fpr:/{print $10; exit}')
+	[[ $FPR =~ ^[0-9A-F]{40}$ ]] || erreur "empreinte introuvable après création."
+	info "Empreinte : $FPR"
+fi
+
+# --- Sous-clés ---------------------------------------------------------------
+etape 4 "Sous-clés signature, chiffrement, authentification"
+confirmer "Créer les trois sous-clés ?" || exit 0
+G --quick-add-key "$FPR" ed25519 sign "$EXP"
+G --quick-add-key "$FPR" cv25519 encr "$EXP"
+G --quick-add-key "$FPR" ed25519 auth "$EXP"
+((SIMU)) || gpg --homedir "$TMP" --list-secret-keys --with-subkey-fingerprints "$FPR"
+
+# --- Sauvegarde hors ligne ---------------------------------------------------
+etape 5 "Sauvegarde hors ligne"
+D="$SAUV_RACINE/gpg-${FPR: -16}-$JOUR"
+info "Contenu prévu dans $D :"
+info "  primaire+sous-cles.secret.asc : TOUT (à ne restaurer que sur une machine de confiance)"
+info "  sous-cles.secret.asc          : sous-clés seules (pour un nouveau poste)"
+info "  public.asc                    : clé publique (diffusable)"
+info "  revocation.asc                : certificat de révocation (à garder AUSSI ailleurs)"
+((PAPERKEY)) && info "  paperkey.txt                  : version imprimable des secrets"
+confirmer "Écrire la sauvegarde ?" || exit 0
+lancer mkdir -p -m 700 "$D"
+G --armor --output "$D/primaire+sous-cles.secret.asc" --export-secret-keys "$FPR"
+G --armor --output "$D/sous-cles.secret.asc" --export-secret-subkeys "$FPR"
+G --armor --output "$D/public.asc" --export "$FPR"
+lancer cp "$G_HOME/openpgp-revocs.d/$FPR.rev" "$D/revocation.asc"
+if ((!SIMU)); then
+	gpg --homedir "$TMP" --export-ownertrust >"$D/ownertrust.txt"
+	if ((PAPERKEY)); then
+		gpg --homedir "$TMP" --export-secret-keys "$FPR" | paperkey --output "$D/paperkey.txt"
+	fi
+	cat >"$D/LISEZMOI.txt" <<EOF
+Identité OpenPGP de $UID_COMPLET — créée le $JOUR sur $(hostnamectl hostname 2>/dev/null || echo "?")
+Empreinte : $FPR
+Clé primaire ed25519 [C] ; sous-clés [S] ed25519, [E] cv25519, [A] ed25519 ; expiration $EXP.
+
+RESTAURER (nouveau poste, sous-clés seulement) :
+  gpg --import public.asc sous-cles.secret.asc
+  gpg --import-ownertrust < ownertrust.txt
+
+PROLONGER L'EXPIRATION (avant l'échéance ; demande la clé primaire) :
+  export GNUPGHOME=\$(mktemp -d "\$XDG_RUNTIME_DIR/gpg.XXXXXX")
+  gpg --import primaire+sous-cles.secret.asc
+  gpg --quick-set-expire $FPR 2y          # clé primaire
+  gpg --quick-set-expire $FPR 2y '*'      # toutes les sous-clés
+  gpg --armor --export $FPR > public.asc  # puis : gpg --import public.asc sur le portable
+  gpgconf --kill all ; rm -rf "\$GNUPGHOME" ; unset GNUPGHOME
+
+RÉVOQUER (clé perdue ou compromise) :
+  Éditer revocation.asc : retirer le « : » au début de la ligne -----BEGIN.
+  gpg --import revocation.asc ; gpg --send-keys $FPR (et republier partout).
+
+paperkey.txt (si présent) : ne contient que les parties secrètes ; pour
+reconstruire : paperkey --pubring public.gpg --secrets paperkey.txt | gpg --import
+(public.gpg = gpg --dearmor < public.asc).
+EOF
+	(cd "$D" && sha256sum -- *.asc *.txt >SHA256SUMS)
+	chmod 600 "$D"/*
+	info "Sauvegarde écrite. Empreintes de contrôle : $D/SHA256SUMS"
+fi
+
+# --- Vérification de la sauvegarde -------------------------------------------
+etape 6 "Vérification de la sauvegarde (ré-import dans un trousseau jetable)"
+info "On ne supprime jamais un secret avant d'avoir prouvé que sa sauvegarde se relit."
+info "gpg redemande la phrase de passe : c'est aussi un test de mémoire."
+if confirmer "Vérifier la sauvegarde ?"; then
+	if ((SIMU)); then
+		info "[simulation] gpg --homedir <jetable> --import $D/primaire+sous-cles.secret.asc"
+	else
+		TMP_VERIF=$(mktemp -d "$XDG_RUNTIME_DIR/verif-gpg.XXXXXX")
+		printf 'pinentry-program %s\n' "$PINENTRY" >"$TMP_VERIF/gpg-agent.conf"
+		gpg --homedir "$TMP_VERIF" --import "$D/primaire+sous-cles.secret.asc"
+		n=$(gpg --homedir "$TMP_VERIF" --list-secret-keys --with-colons "$FPR" | grep -c '^s[se][cb]:' || true)
+		[[ $n -eq 4 ]] || erreur "la sauvegarde ne contient que $n clé(s) secrète(s) sur 4 : NE PAS continuer."
+		info "OK : clé primaire + 3 sous-clés relues depuis la sauvegarde."
+	fi
+else
+	info "Vérification sautée (déconseillé)."
+fi
+
+# --- Import dans le trousseau du portable ------------------------------------
+etape 7 "Import dans ~/.gnupg : clé publique + sous-clés SEULEMENT"
+info "C'est la seule étape qui écrit dans ~/.gnupg. La clé primaire n'y entre pas."
+if confirmer "Importer dans ~/.gnupg ?"; then
+	lancer gpg --import "$D/public.asc"
+	lancer gpg --import "$D/sous-cles.secret.asc"
+	if ((SIMU)); then
+		info "[simulation] echo \"$FPR:6:\" | gpg --import-ownertrust"
+	else
+		printf '%s:6:\n' "$FPR" | gpg --import-ownertrust
+		etat=$(gpg --list-secret-keys --with-colons "$FPR" | awk -F: '$1=="sec"{print $15; exit}')
+		if [[ $etat == "#" ]]; then
+			info "OK : « sec# » — la clé primaire est absente du portable, comme voulu."
+		else
+			info "ATTENTION : la clé primaire semble présente dans ~/.gnupg (état « $etat »)."
+		fi
+		gpg --list-secret-keys "$FPR"
+	fi
+else
+	info "Import sauté : le trousseau du portable n'a pas été modifié."
+fi
+
+# --- Test --------------------------------------------------------------------
+etape 8 "Test signature et chiffrement"
+if ((!SIMU)) && gpg --list-secret-keys "$FPR" >/dev/null 2>&1 && confirmer "Faire un aller-retour de test ?"; then
+	printf 'test %s\n' "$JOUR" | gpg --clearsign --local-user "$FPR" | gpg --verify && info "Signature : OK"
+	retour=$(printf 'secret de test\n' | gpg --encrypt --recipient "$FPR" | gpg --decrypt 2>/dev/null || true)
+	[[ $retour == "secret de test" ]] && info "Chiffrement / déchiffrement : OK"
+fi
+
+# --- Fin ---------------------------------------------------------------------
+etape 9 "Nettoyage et suite"
+info "Le trousseau temporaire (avec la clé primaire) va être effacé de la RAM."
+info "À faire maintenant :"
+info "  1. Démonter et ranger le support de sauvegarde (umount ; udisksctl lock si LUKS)."
+info "  2. Mettre une 2e copie de revocation.asc ailleurs (papier, coffre, autre support)."
+info "  3. Publier la clé publique (facultatif) :"
+info "       gpg --export $FPR | curl -T - https://keys.openpgp.org   (puis valider le courriel)"
+info "       gh gpg-key add $D/public.asc   (scope : gh auth refresh -s write:gpg_key)"
+info "  4. Facultatif : pass init $FPR"
+exit 0

@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# vpn — VPN de NetworkManager (WireGuard, OpenVPN…) en menu fuzzel. Créé le 02/12/2026.
+# Usage :
+#   vpn                     menu : Entrée sur un VPN = connecter / déconnecter ;
+#                           gérer (connexion auto, modifier, supprimer), importer
+#   vpn importer [FICHIER]  importe un .conf WireGuard ou un .ovpn (sans argument : sélecteur)
+#   vpn basculer NOM        connecte / déconnecte le VPN NOM (pour un raccourci)
+#   vpn couper              déconnecte tous les VPN actifs (clic droit sur waybar)
+#   vpn _waybar             JSON du module waybar custom/vpn
+#   vpn aide                cette aide
+# WireGuard est géré nativement par NetworkManager ; OpenVPN passe par le greffon
+# networkmanager-openvpn. Les profils importés ne se connectent pas tout seuls.
+# Mot de passe demandé par fuzzel (masqué) et remis à nmcli par fichier privé ; si
+# ce n'est pas suffisant (double authentification, OpenConnect…), la connexion
+# s'ouvre dans un terminal flottant (nmcli --ask).
+
+set -uo pipefail
+MOI=$(readlink -f "$0")
+SIGNAL_BARRE=13           # pkill -RTMIN+13 waybar (voir config.jsonc)
+MASQUER_INACTIF=0         # 1 : module waybar invisible quand aucun VPN n'est actif
+
+# Icônes Nerd Font (codes Unicode, pour ne pas dépendre de l'éditeur).
+I_VPN=$'\U000F0582'    I_ACTIF=$'\U000F099D'  I_INACTIF=$'\U000F099E' I_IMPORT=$'\U000F02FA'
+I_WEB=$'\U000F059F'    I_TUI=$'\U000F0493'    I_LIEN=$'\U000F0337'    I_COUPE=$'\U000F0338'
+I_AUTO=$'\U000F006A'   I_SUPPR=$'\U000F01B4'  I_EDIT=$'\U000F062E'    I_GERER=$'\U000F0493'
+I_OUI=$'\U000F012C'    I_NON=$'\U000F0156'
+
+aide() { sed -n '2,15p' "$MOI" | sed 's/^# \{0,1\}//'; }
+
+# Une entrée de menu : « icône  Libellé ».
+ligne() { printf '%s  %s\n' "$1" "$2"; }
+
+# fuzzel en mode menu, hauteur ajustée au nombre d'entrées (12 max).
+# _fuzzel INVITE LARGEUR [options fuzzel…]
+_fuzzel() {
+  local entrees n
+  entrees=$(cat)
+  n=$(grep -c . <<< "$entrees"); (( n > 12 )) && n=12; (( n < 1 )) && n=1
+  fuzzel --dmenu --prompt "$1 ❯ " --lines "$n" --width "$2" "${@:3}" <<< "$entrees" 2>/dev/null
+}
+# Entrées avec icône → renvoie le libellé seul.
+choisir() { _fuzzel "$1" 44 "${@:2}" | sed 's/^[^ ]*  //'; }
+# Listes au texte libre (noms de VPN) → index (0…) de l'entrée, rien si Échap.
+choisir_index() { _fuzzel "$1" 56 --index --only-match "${@:2}"; }
+demander() { fuzzel --dmenu --prompt-only "$1 ❯ " --placeholder "${2:-}" --width 44 2>/dev/null; }
+secret()   { fuzzel --dmenu --prompt-only "$1 ❯ " --placeholder "${2:-}" --width 44 --password 2>/dev/null; }
+# confirmer QUESTION [DÉTAIL] : vrai si « Oui ».
+confirmer() {
+  local opt=()
+  [[ -n ${2:-} ]] && opt=(--mesg "$2")
+  [[ $({ ligne "$I_OUI" Oui; ligne "$I_NON" Non; } | choisir "$1" "${opt[@]}") == Oui ]]
+}
+
+note() { notify-send -a bureau -t 3500 "$1" "$2"; }
+# Outil en terminal dans une fenêtre flottante (règle app-id « tui-float » dans bureau.kdl).
+tui() { setsid -f kitty --class tui-float "$@" >/dev/null 2>&1; }
+tui_attendre() { tui bash -c '"$@"; printf "\n  Entrée pour fermer "; read -r _' vpn "$@"; }
+rafraichir_barre() { pkill -RTMIN+"$SIGNAL_BARRE" -x waybar 2>/dev/null; return 0; }
+
+ERREUR=""
+
+# Profils VPN, une ligne par profil : type:actif:autoconnect:uuid:nom (nom en dernier,
+# il peut contenir « : »). Les interfaces tun externes (Tailscale) sont exclues.
+profils_vpn() {
+  nmcli -t --escape no -f TYPE,ACTIVE,AUTOCONNECT,UUID,NAME connection show 2>/dev/null \
+    | awk -F: '$1 == "vpn" || $1 == "wireguard"'
+}
+
+# genre TYPE UUID : WireGuard, OpenVPN, OpenConnect…
+genre() {
+  [[ $1 == wireguard ]] && { echo WireGuard; return; }
+  case $(nmcli -g vpn.service-type connection show uuid "$2" 2>/dev/null) in
+    *openvpn)     echo OpenVPN ;;
+    *openconnect) echo OpenConnect ;;
+    *vpnc)        echo "Cisco (vpnc)" ;;
+    *strongswan)  echo IPsec ;;
+    *l2tp)        echo L2TP ;;
+    *)            echo VPN ;;
+  esac
+}
+
+# up_secret UUID FICHIER_OU_VIDE : active le profil, ERREUR = message de nmcli.
+up_secret() {
+  local rc
+  if [[ -z ${2:-} ]]; then
+    ERREUR=$(nmcli --wait 45 connection up uuid "$1" 2>&1 >/dev/null); rc=$?
+  else
+    ERREUR=$(nmcli --wait 45 connection up uuid "$1" passwd-file "$2" 2>&1 >/dev/null); rc=$?
+  fi
+  ERREUR=${ERREUR#Error: }
+  return "$rc"
+}
+
+# connecter UUID NOM
+connecter() {
+  local mdp f
+  note "VPN" "Connexion à $2…"
+  if up_secret "$1"; then note "VPN" "$2 connecté"; rafraichir_barre; return 0; fi
+  if grep -qiE 'secret|password' <<< "$ERREUR"; then
+    # Mot de passe demandé à chaque fois (OpenVPN avec identifiant, par exemple).
+    mdp=$(secret "Mot de passe de $2") || return 1
+    if [[ -n $mdp ]]; then
+      f=$(mktemp -p "${XDG_RUNTIME_DIR:-/tmp}" vpn.XXXXXX) || return 1
+      chmod 600 "$f"
+      printf 'vpn.secrets.password:%s\n' "$mdp" > "$f"
+      up_secret "$1" "$f"; local rc=$?
+      rm -f "$f"
+      if (( rc == 0 )); then note "VPN" "$2 connecté"; rafraichir_barre; return 0; fi
+    fi
+    # Autres secrets (code à usage unique, passphrase de clé…) : saisie interactive.
+    note "VPN" "Authentification de $2 dans le terminal"
+    tui_attendre nmcli --ask connection up uuid "$1"
+    return 2
+  fi
+  note "VPN : échec" "$2 : ${ERREUR:-connexion refusée}"
+  return 1
+}
+
+deconnecter() {
+  if nmcli connection down uuid "$1" >/dev/null 2>&1; then
+    note "VPN" "$2 déconnecté"; rafraichir_barre
+  else
+    note "VPN : échec" "Impossible de déconnecter $2"
+  fi
+}
+
+couper() {
+  local t actif auto uuid nom n=0
+  while IFS=: read -r t actif auto uuid nom; do
+    [[ $actif == yes ]] || continue
+    nmcli connection down uuid "$uuid" >/dev/null 2>&1 && n=$((n + 1))
+  done < <(profils_vpn)
+  rafraichir_barre
+  if (( n )); then note "VPN" "$n VPN déconnecté(s)"; else note "VPN" "Aucun VPN actif"; fi
+}
+
+# basculer NOM : connecte ou déconnecte le profil VPN de ce nom.
+basculer() {
+  local t actif auto uuid nom
+  while IFS=: read -r t actif auto uuid nom; do
+    [[ $nom == "$1" ]] || continue
+    if [[ $actif == yes ]]; then deconnecter "$uuid" "$nom"; else connecter "$uuid" "$nom"; fi
+    return
+  done < <(profils_vpn)
+  note "VPN" "Profil introuvable : $1"
+  return 1
+}
+
+# importer [FICHIER] : WireGuard (.conf) ou OpenVPN (.ovpn / .conf de type client).
+importer() {
+  local f=${1:-} type base nom tmp="" sortie rc uuid u
+  if [[ -z $f ]]; then
+    f=$(zenity --file-selection --title "VPN : fichier à importer" \
+          --file-filter="VPN (WireGuard, OpenVPN) | *.conf *.ovpn" --file-filter="Tous | *" 2>/dev/null) || return
+  fi
+  [[ -r $f ]] || { note "VPN" "Fichier illisible : $f"; return 1; }
+  if grep -qiE '^[[:space:]]*\[Interface\]' "$f" && grep -qiE '^[[:space:]]*PrivateKey' "$f"; then
+    type=wireguard
+  elif [[ $f == *.ovpn ]] || grep -qiE '^[[:space:]]*(client|remote)([[:space:]]|$)' "$f"; then
+    type=openvpn
+  else
+    note "VPN" "Format non reconnu : WireGuard (.conf) ou OpenVPN (.ovpn) attendu"; return 1
+  fi
+
+  if [[ $type == wireguard ]]; then
+    # NetworkManager nomme l'interface d'après le fichier : 15 caractères au plus,
+    # lettres, chiffres, « - » et « _ ». Sinon, import depuis une copie renommée.
+    base=$(basename "$f"); base=${base%.conf}
+    if [[ ! $base =~ ^[A-Za-z][A-Za-z0-9_-]{0,14}$ ]]; then
+      nom=$(printf '%s' "$base" | tr -c 'A-Za-z0-9_-' '-' | cut -c1-12)
+      nom="wg-${nom:-vpn}"
+      tmp=$(mktemp -d -p "${XDG_RUNTIME_DIR:-/tmp}" vpn.XXXXXX) || return 1
+      install -m 600 "$f" "$tmp/$nom.conf"
+      f="$tmp/$nom.conf"
+    fi
+  fi
+  sortie=$(nmcli connection import type "$type" file "$f" 2>&1); rc=$?
+  [[ -n $tmp ]] && rm -rf "$tmp"
+  (( rc == 0 )) || { note "VPN : import refusé" "${sortie#Error: }"; return 1; }
+  uuid=$(grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' <<< "$sortie" | head -1)
+  [[ -n $uuid ]] || { note "VPN" "Importé, mais profil introuvable : voir nmcli connection"; return 1; }
+  nmcli connection modify uuid "$uuid" connection.autoconnect no >/dev/null 2>&1
+  nom=$(nmcli -g connection.id connection show uuid "$uuid" 2>/dev/null)
+
+  # OpenVPN avec identifiant : nom d'utilisateur demandé une fois ; le mot de passe
+  # le sera à chaque connexion.
+  if [[ $type == openvpn ]] && grep -qE '^[[:space:]]*auth-user-pass' "${1:-$f}" 2>/dev/null; then
+    u=$(demander "Identifiant pour $nom")
+    [[ -n $u ]] && nmcli connection modify uuid "$uuid" +vpn.data "username=$u" >/dev/null 2>&1
+  fi
+  rafraichir_barre
+  if confirmer "VPN « $nom » importé ($([[ $type == wireguard ]] && echo WireGuard || echo OpenVPN)). Se connecter ?"; then
+    connecter "$uuid" "$nom"
+  else
+    note "VPN" "« $nom » importé, connexion manuelle"
+  fi
+}
+
+ip_publique() {
+  local ip
+  note "IP publique" "Interrogation de ifconfig.me…"
+  if ip=$(curl -fsS --max-time 6 https://ifconfig.me/ip 2>/dev/null) && [[ -n $ip ]]; then
+    printf '%s' "$ip" | wl-copy
+    note "IP publique (copiée)" "$ip"
+  else
+    note "IP publique" "Pas de réponse (hors ligne ?)"
+  fi
+}
+
+# gerer UUID NOM ACTIF AUTO : connexion auto, modification, suppression.
+gerer() {
+  local c
+  c=$({ if [[ $3 == yes ]]; then ligne "$I_COUPE" Déconnecter; else ligne "$I_LIEN" Connecter; fi
+        if [[ $4 == yes ]]; then ligne "$I_AUTO" "Connexion auto : désactiver"
+        else ligne "$I_AUTO" "Connexion auto : activer"; fi
+        ligne "$I_EDIT" "Modifier (nmtui)"
+        ligne "$I_SUPPR" Supprimer; } | choisir "$2")
+  case $c in
+    Connecter)   connecter "$1" "$2" ;;
+    Déconnecter) deconnecter "$1" "$2" ;;
+    "Connexion auto : désactiver")
+      nmcli connection modify uuid "$1" connection.autoconnect no && note "VPN" "$2 : connexion manuelle" ;;
+    "Connexion auto : activer")
+      nmcli connection modify uuid "$1" connection.autoconnect yes && note "VPN" "$2 : connexion automatique" ;;
+    "Modifier (nmtui)") tui nmtui edit "$2" ;;
+    Supprimer)
+      confirmer "Supprimer le VPN $2 ?" "Profil et secrets enregistrés seront effacés." \
+        && nmcli connection delete uuid "$1" >/dev/null 2>&1 && { note "VPN" "$2 supprimé"; rafraichir_barre; } ;;
+  esac
+}
+
+menu_vpn() {
+  local t actif auto uuid nom g idx gerer_mode=${1:-}
+  local -a uuids=() noms=() actifs=() autos=() entrees=()
+  while IFS=: read -r t actif auto uuid nom; do
+    g=$(genre "$t" "$uuid")
+    uuids+=("$uuid"); noms+=("$nom"); actifs+=("$actif"); autos+=("$auto")
+    entrees+=("$(ligne "$([[ $actif == yes ]] && printf '%s' "$I_ACTIF" || printf '%s' "$I_VPN")" \
+                 "$nom  · $g  · $([[ $actif == yes ]] && echo connecté || echo déconnecté)$([[ $auto == yes ]] && echo "  · auto")")")
+  done < <(profils_vpn)
+  local n=${#uuids[@]}
+
+  if [[ $gerer_mode == gerer ]]; then
+    (( n )) || { note "VPN" "Aucun VPN enregistré"; return; }
+    idx=$(printf '%s\n' "${entrees[@]}" | choisir_index "Gérer")
+    [[ -n $idx ]] && gerer "${uuids[idx]}" "${noms[idx]}" "${actifs[idx]}" "${autos[idx]}"
+    return
+  fi
+
+  local -a opt=()
+  (( n )) && opt=(--mesg "Entrée sur un VPN : connecter / déconnecter")
+  (( n )) && entrees+=("$(ligne "$I_GERER" "Gérer les VPN (auto, modifier, supprimer)")")
+  entrees+=("$(ligne "$I_IMPORT" "Importer un fichier (.conf WireGuard, .ovpn)")"
+            "$(ligne "$I_WEB" "Vérifier l'IP publique")"
+            "$(ligne "$I_TUI" "Avancé (nmtui)")")
+  idx=$(printf '%s\n' "${entrees[@]}" | choisir_index VPN "${opt[@]}")
+  [[ -n $idx ]] || return
+  if (( idx < n )); then
+    if [[ ${actifs[idx]} == yes ]]; then deconnecter "${uuids[idx]}" "${noms[idx]}"
+    else connecter "${uuids[idx]}" "${noms[idx]}"; fi
+    return
+  fi
+  (( n )) || idx=$((idx + 1))   # pas d'entrée « Gérer » quand la liste est vide
+  case $((idx - n)) in
+    0) menu_vpn gerer ;;
+    1) importer ;;
+    2) ip_publique ;;
+    3) tui nmtui ;;
+  esac
+}
+
+# JSON du module waybar : bouclier + nom du VPN actif, ou bouclier barré (classe inactif).
+waybar_json() {
+  local t n
+  local -a actifs=()
+  while IFS=: read -r t n; do
+    [[ $t == vpn || $t == wireguard ]] && actifs+=("$n")
+  done < <(nmcli -t --escape no -f TYPE,NAME connection show --active 2>/dev/null)
+  if (( ${#actifs[@]} )); then
+    jq -nc --arg i "$I_ACTIF" --arg n "${actifs[0]}" --arg tous "$(printf '%s\n' "${actifs[@]}")" '
+      def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+      { text: "\($i) \($n[0:16] | esc)", class: "actif",
+        tooltip: ("VPN actif :\n\($tous | rtrimstr("\n"))\n\nClic : menu VPN  ·  clic droit : tout couper" | esc) }'
+  elif (( MASQUER_INACTIF )); then
+    echo '{"text":""}'
+  else
+    jq -nc --arg i "$I_INACTIF" '{text: $i, class: "inactif", tooltip: "Aucun VPN actif\nClic : menu VPN"}'
+  fi
+}
+
+case "${1:-}" in
+  "")             menu_vpn ;;
+  importer)       importer "${2:-}" ;;
+  basculer)       [[ -n ${2:-} ]] || { aide >&2; exit 1; }; basculer "$2" ;;
+  couper)         couper ;;
+  _waybar)        waybar_json ;;
+  aide|-h|--help) aide ;;
+  *)              aide >&2; exit 1 ;;
+esac

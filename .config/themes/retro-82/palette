@@ -1,0 +1,13 @@
+# Palette — Retro 82, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/retro-82/colors.toml (branche principale 4.x, commit 63ec596) ; c0 d'après le tag v3.8.4.
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : ok : texte (pas de vert, accent chaud).
+NOM="Retro 82"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#05182e"; fg="#f6dcac"; accent="#faa968"; accent2="#3f8f8a"
+muted="#3f8f8a"; surface="#134e5a"; urgent="#f85525"; warn="#e97b3c"; ok="#f6dcac"
+sel_bg="#134e5a"; sel_fg="#f6dcac"; cursor="#f6dcac"
+c0="#303442"; c1="#f85525"; c2="#028391"; c3="#e97b3c"; c4="#3f8f8a"; c5="#3f8f8a"; c6="#8cbfb8"; c7="#f6dcac"
+c8="#3f8f8a"; c9="#f85525"; c10="#028391"; c11="#e97b3c"; c12="#faa968"; c13="#3f8f8a"; c14="#8cbfb8"; c15="#f6dcac"

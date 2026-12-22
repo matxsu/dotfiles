@@ -1,0 +1,21 @@
+// takodana — ThinkPad T14 Gen 1, built-in panel, dock and projector.
+
+output "eDP-1" {
+    mode "1920x1080@60.001"
+    scale 1.00
+    transform "normal"
+    position x=0 y=0
+    variable-refresh-rate on-demand=true
+}
+
+// Dock and projector layouts: ~/.config/kanshi/config
+spawn-at-startup "kanshi"
+
+binds {
+    // niri has no native mirroring: wl-mirror shows eDP-1 fullscreen on the
+    // first external output. Press again to stop.
+    Mod+Shift+M hotkey-overlay-title="Toggle screen mirror to external display" {
+        spawn-sh "pkill -x wl-mirror || { out=$(niri msg -j outputs | jq -r 'keys[] | select(. != \"eDP-1\")' | head -n1); [ -n \"$out\" ] && wl-mirror --fullscreen-output \"$out\" eDP-1; }";
+    }
+    Mod+Ctrl+Delete hotkey-overlay-title="Toggle laptop display" { spawn-sh "~/.config/niri/scripts/toggle-laptop-display.sh"; }
+}

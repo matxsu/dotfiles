@@ -1,0 +1,23 @@
+# Phrases de l'écran de verrouillage (script phrase-verrou, lu par hyprlock).
+# Une phrase par ligne ; les lignes vides et celles qui commencent par # sont ignorées.
+# {user} est remplacé par ton nom d'utilisateur. Évite les caractères < > &.
+{user} left the game.
+{user} est parti chercher un café.
+AFK : succès débloqué.
+Session verrouillée. Le chat n'a pas le mot de passe.
+Reviens vite, le terminal s'ennuie.
+Chiffré, verrouillé, sous bonne garde.
+Pause méritée. Les commits attendront.
+Mode furtif activé.
+Zero trust : même toi, prouve-le.
+Le homelab veille. Toi, respire.
+Il n'y a pas de cloud, juste l'ordinateur de quelqu'un d'autre.
+Les logs ne mentent jamais.
+En attente d'authentification...
+Connexion perdue avec {user}. Nouvelle tentative...
+Ctrl+Alt+Suppr ne te sauvera pas ici.
+Rien à voir ici. Circulez.
+sudo make me a sandwich
+:wq — ah non, c'est l'écran de verrouillage.
+Les tmux tournent encore. Les secrets dorment.
+Un bon admin verrouille toujours sa session.

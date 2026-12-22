@@ -1,0 +1,31 @@
+// naboo — desktop, Radeon RX 7800 XT, Samsung Odyssey G5 (2560x1440, 165 Hz).
+// Without a refresh rate, niri picks the highest one for the resolution.
+// The port is not known yet: keep the block that `niri msg outputs` reports.
+
+output "DP-1" {
+    mode "2560x1440"
+    variable-refresh-rate on-demand=true
+}
+output "DP-2" {
+    mode "2560x1440"
+    variable-refresh-rate on-demand=true
+}
+output "DP-3" {
+    mode "2560x1440"
+    variable-refresh-rate on-demand=true
+}
+output "HDMI-A-1" {
+    mode "2560x1440"
+    variable-refresh-rate on-demand=true
+}
+
+// Games: opaque, no blur, adaptive sync (config.kdl makes every window 75 % opaque).
+window-rule {
+    match app-id="^steam_app_.*$"
+    match app-id="^gamescope$"
+    opacity 1.0
+    variable-refresh-rate true
+    background-effect {
+        blur false
+    }
+}

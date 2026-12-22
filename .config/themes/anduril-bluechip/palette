@@ -1,0 +1,13 @@
+# Palette — Anduril Bluechip, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/anduril-bluechip/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : muted 4.x trop peu lisible : pris dark_foreground 4.x.
+# Écart : c0 = selection 4.x (Omarchy 4.x met color0 = fond).
+NOM="Anduril Bluechip"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#0a0b0c"; fg="#d6d4cd"; accent="#3d7bff"; accent2="#8f8fc4"
+muted="#77787a"; surface="#12254d"; urgent="#d8414f"; warn="#d08a55"; ok="#8fa67a"
+sel_bg="#12254d"; sel_fg="#efeeea"; cursor="#efeeea"
+c0="#12254d"; c1="#d8414f"; c2="#8fa67a"; c3="#ba9f80"; c4="#3d7bff"; c5="#8f8fc4"; c6="#3fa9d6"; c7="#d6d4cd"
+c8="#77787a"; c9="#f05d6b"; c10="#a9c492"; c11="#dff140"; c12="#7aa5ff"; c13="#ababde"; c14="#6fc6ec"; c15="#efeeea"

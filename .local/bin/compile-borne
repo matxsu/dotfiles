@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# compile-borne — lance une commande lourde (compilation…) dans sa propre « scope »
+# systemd, avec un plafond mémoire. Si elle déborde, c'est elle seule qui est
+# freinée puis tuée : ni la session niri, ni tmux, ni Firefox. Créé le 02/12/2026
+# (audit perf).
+#
+# Usage : compile-borne [-m PLAFOND] [-j TÂCHES] [--] commande [arguments…]
+#   compile-borne make                 # make -j6 implicite (MAKEFLAGS), plafond 60 % RAM
+#   compile-borne -m 8G -j 4 cmake --build build
+#   compile-borne makepkg -si
+# Variables : COMPILE_BORNE_MAX (ex. 12G), COMPILE_BORNE_JOBS (ex. 6).
+#
+# Fonctionnement : systemd-run --user --scope avec
+#   MemoryHigh = 85 % du plafond (au-delà, le noyau ralentit la commande),
+#   MemoryMax  = plafond (au-delà, le noyau tue la commande),
+#   MemorySwapMax = 2G (la compilation ne remplit pas tout le zram),
+# et une priorité CPU basse (nice 10) pour garder le bureau fluide.
+
+set -euo pipefail
+
+aide() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+
+ram_kio=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+max="${COMPILE_BORNE_MAX:-$(( ram_kio * 60 / 100 / 1024 ))M}"
+jobs="${COMPILE_BORNE_JOBS:-6}"
+
+while (( $# )); do
+  case "$1" in
+    -m) max="$2"; shift 2 ;;
+    -j) jobs="$2"; shift 2 ;;
+    -h|--help) aide; exit 0 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+(( $# )) || { aide >&2; exit 2; }
+
+# Convertit le plafond en Mio pour calculer MemoryHigh (accepte 12G, 12000M, 12g…)
+case "${max^^}" in
+  *G) max_mio=$(( ${max%[gG]} * 1024 )) ;;
+  *M) max_mio=${max%[mM]} ;;
+  *)  echo "compile-borne : plafond illisible : $max (ex. 12G ou 9000M)" >&2; exit 2 ;;
+esac
+high_mio=$(( max_mio * 85 / 100 ))
+
+export MAKEFLAGS="${MAKEFLAGS:--j$jobs}"
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-$jobs}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}"
+
+echo "compile-borne : plafond ${max_mio} Mio (frein à ${high_mio} Mio), ${jobs} tâches, nice 10" >&2
+exec systemd-run --user --scope --quiet --collect \
+  --description="compile-borne: $*" \
+  -p MemoryHigh="${high_mio}M" -p MemoryMax="${max_mio}M" -p MemorySwapMax=2G \
+  -- nice -n 10 "$@"

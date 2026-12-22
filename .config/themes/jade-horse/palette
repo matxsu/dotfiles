@@ -1,0 +1,12 @@
+# Palette — Jade Horse, reprise d'Omarchy (https://github.com/basecamp/omarchy).
+# Source : basecamp/omarchy, themes/jade-horse/colors.toml (branche principale 4.x, commit 63ec596).
+# Omarchy : Copyright (c) David Heinemeier Hansson, licence MIT (fichier LICENSE du dépôt).
+# Conversion au format `theme` le 02/12/2026 (règles : rapport du chantier visuel).
+# Écart : c0 = lighter_background 4.x (Omarchy 4.x met color0 = fond).
+NOM="Jade Horse"; MODE=dark
+FOND=""   # fond assorti facultatif : nom d'un fichier de ~/Pictures/Wallpapers
+bg="#142620"; fg="#dfede5"; accent="#8bcbb1"; accent2="#96b7d0"
+muted="#64887b"; surface="#2b5147"; urgent="#d88d91"; warn="#d2ab8d"; ok="#8bcbb1"
+sel_bg="#2b5147"; sel_fg="#f0faf4"; cursor="#f0faf4"
+c0="#203b31"; c1="#d88d91"; c2="#8bcbb1"; c3="#c5cc91"; c4="#96b7d0"; c5="#b7a1c8"; c6="#86c7c5"; c7="#dfede5"
+c8="#64887b"; c9="#e6a6aa"; c10="#a7dfc5"; c11="#dce1ac"; c12="#b0cde3"; c13="#cfbce0"; c14="#a2dcda"; c15="#f0faf4"

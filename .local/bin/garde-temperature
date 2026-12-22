@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# garde-temperature — surveillance sobre des températures pour un portable allumé
+# 24 h/24. Lancé toutes les 5 min par garde-temperature.timer (service utilisateur).
+# Créé le 02/12/2026 (audit perf). Lecture seule de /sys, aucun droit root.
+#
+# Alerte (notification + journal) si :
+#   processeur (k10temp Tctl)  >= 90 °C  (le Ryzen 4650U bride vers 95 °C)
+#   SSD NVMe (Composite)       >= 70 °C  (le 990 EVO Plus alerte lui-même vers 82 °C)
+#   ventilateur à 0 tr/min alors que le processeur dépasse 75 °C
+# Une même alerte n'est répétée qu'au bout d'une heure.
+# Mesuré le 02/12 au repos : processeur 34 °C, SSD 30 °C, ventilateur arrêté.
+#
+# Seuils réglables : GARDE_CPU_MAX, GARDE_NVME_MAX (en °C).
+# Consulter l'historique : journalctl --user -u garde-temperature.service
+
+set -uo pipefail
+
+CPU_MAX="${GARDE_CPU_MAX:-90}"
+NVME_MAX="${GARDE_NVME_MAX:-70}"
+ETAT="${XDG_RUNTIME_DIR:-/tmp}/garde-temperature"
+mkdir -p "$ETAT"
+
+# Température (°C, entier) d'un capteur hwmon d'après son nom et son étiquette.
+temperature() {
+  local nom=$1 etiquette=$2 h t
+  for h in /sys/class/hwmon/hwmon*; do
+    [[ $(cat "$h/name" 2>/dev/null) == "$nom" ]] || continue
+    for t in "$h"/temp*_input; do
+      [[ -r $t ]] || continue
+      if [[ -z $etiquette || $(cat "${t%_input}_label" 2>/dev/null) == "$etiquette" ]]; then
+        local v; v=$(cat "$t" 2>/dev/null) || continue
+        echo $(( v / 1000 )); return 0
+      fi
+    done
+  done
+  echo ""
+}
+
+ventilateur() {
+  local h
+  for h in /sys/class/hwmon/hwmon*; do
+    [[ $(cat "$h/name" 2>/dev/null) == thinkpad ]] && { cat "$h/fan1_input" 2>/dev/null; return; }
+  done
+}
+
+alerter() {   # alerter <clé> <message>
+  local cle=$1 msg=$2 dernier=0 maintenant
+  maintenant=$(date +%s)
+  [[ -f $ETAT/$cle ]] && dernier=$(cat "$ETAT/$cle")
+  echo "ALERTE : $msg"
+  if (( maintenant - dernier >= 3600 )); then
+    notify-send -u critical -a "Température" "Température élevée" "$msg" 2>/dev/null || true
+    echo "$maintenant" > "$ETAT/$cle"
+  fi
+}
+
+cpu=$(temperature k10temp Tctl)
+nvme=$(temperature nvme Composite)
+fan=$(ventilateur)
+
+echo "processeur ${cpu:-?} °C | SSD ${nvme:-?} °C | ventilateur ${fan:-?} tr/min"
+
+[[ -n $cpu && $cpu -ge $CPU_MAX ]] && alerter cpu "Processeur à ${cpu} °C (seuil ${CPU_MAX} °C)"
+[[ -n $nvme && $nvme -ge $NVME_MAX ]] && alerter nvme "SSD à ${nvme} °C (seuil ${NVME_MAX} °C)"
+[[ -n $cpu && -n $fan && $fan -eq 0 && $cpu -ge 75 ]] && alerter ventilateur "Ventilateur arrêté alors que le processeur est à ${cpu} °C"
+exit 0

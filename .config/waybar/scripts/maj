@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# maj — mises à jour disponibles pour la waybar (idée d'Omarchy : custom/update). Créé le 02/12/2026.
+# Usage :
+#   maj              ligne JSON pour waybar (texte vide = rien à mettre à jour)
+#   maj installer    lance yay -Syu dans le terminal courant, puis rafraîchit la barre
+# Dépôts : checkupdates (pacman-contrib), qui travaille sur une copie de la base et
+# ne touche jamais au système. AUR : yay -Qua (désactivable : MAJ_AUR=0).
+# Appelé toutes les heures par waybar ; clic droit sur le module = relire tout de suite.
+
+set -uo pipefail
+I_MAJ=$'\U000F06B0'
+VERROU="${XDG_RUNTIME_DIR:-/tmp}/waybar-maj.lock"
+
+installer() {
+  printf '\n  Mises à jour (dépôts puis AUR)\n\n'
+  yay -Syu
+  pkill -RTMIN+7 -x waybar 2>/dev/null
+  printf '\n  Terminé. Entrée pour fermer.'; read -r _
+}
+
+compter() {
+  local depots aur="" n_d n_a infobulle
+  depots=$(checkupdates 2>/dev/null)
+  case $? in 0|2) ;; *) printf '{"text": ""}\n'; return ;; esac   # 1 = erreur (hors ligne…)
+  if [[ ${MAJ_AUR:-1} != 0 ]] && command -v yay >/dev/null; then
+    aur=$(yay -Qua 2>/dev/null)
+  fi
+  n_d=$(grep -c . <<< "$depots"); n_a=$(grep -c . <<< "$aur")
+  if (( n_d + n_a == 0 )); then printf '{"text": ""}\n'; return; fi
+  infobulle="$n_d dans les dépôts, $n_a dans l'AUR"$'\n'
+  infobulle+=$( { [[ -n $depots ]] && cut -d' ' -f1,4 <<< "$depots"; [[ -n $aur ]] && cut -d' ' -f1,4 <<< "$aur"; } | head -15)
+  (( n_d + n_a > 15 )) && infobulle+=$'\n…'
+  infobulle+=$'\n\nClic : mettre à jour  ·  clic droit : relire'
+  jq -cn --arg t "$I_MAJ $(( n_d + n_a ))" --arg i "$infobulle" '{text: $t, tooltip: $i, class: "disponibles"}'
+}
+
+case "${1:-}" in
+  installer) installer ;;
+  "")        exec 9>"$VERROU"; flock -n 9 || { printf '{"text": ""}\n'; exit 0; }; compter ;;
+  *)         echo "Usage : maj [installer]" >&2; exit 1 ;;
+esac

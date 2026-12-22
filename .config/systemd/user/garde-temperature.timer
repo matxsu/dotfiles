@@ -1,0 +1,13 @@
+# ~/.config/systemd/user/garde-temperature.timer — audit perf du 02/12/2026
+# Activer        : systemctl --user enable --now garde-temperature.timer
+# Retour arrière : systemctl --user disable --now garde-temperature.timer
+[Unit]
+Description=Relevé des températures toutes les 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

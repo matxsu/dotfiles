@@ -1,0 +1,9 @@
+# ~/.config/systemd/user/garde-temperature.service — audit perf du 02/12/2026
+# Relevé ponctuel des températures (voir ~/.local/bin/garde-temperature).
+# Déclenché par garde-temperature.timer.
+[Unit]
+Description=Relevé des températures (alerte si trop chaud)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/garde-temperature
