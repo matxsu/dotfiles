@@ -706,6 +706,9 @@ binds {
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
+    F9 hotkey-overlay-title="Capture : zone" { screenshot; }
+    Ctrl+F9 { screenshot-screen; }
+    Alt+F9 { screenshot-window; }
 
     // Applications such as remote-desktop clients and software KVM switches may
     // request that niri stops processing the keyboard shortcuts defined here

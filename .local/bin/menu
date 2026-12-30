@@ -84,7 +84,7 @@ menu_principal() {
         entree theme "$I_THEME" Thème "Super+Ctrl+Maj+Espace"
         entree minuteurs "$I_MINUT" Minuteurs "Super+Alt+M"
         entree verrouillages "$I_VERROUS" Verrouillages "programmés, sessions"
-        entree capture "$I_CAPTURE" Capture "Impr, Super+Ctrl+C"
+        entree capture "$I_CAPTURE" Capture "F9, Impr, Super+Ctrl+C"
         entree presse-papier "$I_CLIP" Presse-papier "Super+Ctrl+V"
         entree energie "$I_ENERGIE" Énergie "profil$(! portable || echo ", batterie")"
         entree raccourcis "$I_CLAVIER" Raccourcis "toutes les touches"
