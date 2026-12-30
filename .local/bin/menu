@@ -86,7 +86,7 @@ menu_principal() {
         entree verrouillages "$I_VERROUS" Verrouillages "programmés, sessions"
         entree capture "$I_CAPTURE" Capture "Impr, Super+Ctrl+C"
         entree presse-papier "$I_CLIP" Presse-papier "Super+Ctrl+V"
-        entree energie "$I_ENERGIE" Énergie "profil, batterie"
+        entree energie "$I_ENERGIE" Énergie "profil$(! portable || echo ", batterie")"
         entree raccourcis "$I_CLAVIER" Raccourcis "toutes les touches"
         entree config "$I_CONFIG" Configuration "Super+Virgule"
         entree session "$I_SESSION" Session "Super+Échap"; } | choisir "Menu du bureau")
@@ -133,7 +133,7 @@ menu_basculer() {
   veille=$(etat eval '! pgrep -x hypridle >/dev/null')
   case $({ entree dnd "$I_DND" "Ne pas déranger" "$dnd"
            entree veilleuse "$I_NUIT" Veilleuse "$nuit"
-           entree anti-veille "$I_CAFE" Anti-veille "$veille"
+           ! portable || entree anti-veille "$I_CAFE" Anti-veille "$veille"
            entree barre "$I_BARRE" Barre "afficher / masquer"; } | choisir "Menu › Basculer") in
     dnd)         "$BIN/bascule" dnd ;;
     veilleuse)   "$BIN/bascule" veilleuse ;;
@@ -203,9 +203,12 @@ menu_presse_papier() {
 
 # ── Énergie : profils power-profiles-daemon et état de la batterie ──────────────
 
+# Un PC fixe n'a ni batterie ni capot : ces entrées n'y apparaissent pas.
+portable() { [[ -d /sys/class/power_supply/BAT0 ]]; }
+
 batterie() {
   local b=/sys/class/power_supply/BAT0 cap statut temps
-  [[ -r $b/capacity ]] || { echo "Pas de batterie"; return; }
+  [[ -r $b/capacity ]] || { echo "Profil d'énergie"; return; }
   cap=$(<"$b/capacity"); statut=$(<"$b/status")
   case $statut in
     Discharging)    statut="sur batterie" ;;
@@ -237,7 +240,7 @@ menu_energie() {
   c=$({ for p in $(powerprofilesctl list 2>/dev/null | sed -n 's/^[* ] *\([a-z-]*\):$/\1/p'); do
           entree "$p" "${ico[$p]:-$I_ENERGIE}" "${nom[$p]:-$p}" "$([[ $p == "$actuel" ]] && echo actuel)"
         done
-        entree details "$I_BATTERIE" Batterie "santé, cycles, puissance"; } \
+        ! portable || entree details "$I_BATTERIE" Batterie "santé, cycles, puissance"; } \
       | choisir "Menu › Énergie" "$(batterie)" "$actuel")
   case $c in
     details) details_batterie ;;

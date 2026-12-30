@@ -332,7 +332,10 @@
   // Batterie : pourcentage visible, détail au survol (temps restant, puissance, usure).
   // Notifications à 20 % et 10 % quand le portable n'est pas branché.
   // À 5 %, UPower éteint proprement le PC (18/12 : ~/.local/share/battery-guard).
+  // « bat » : la batterie du portable seulement. Sans lui, la souris sans fil est prise pour celle du PC (30/12).
+  // Sur un PC fixe, BAT0 n'existe pas : le module reste caché.
   "battery": {
+    "bat": "BAT0",
     "interval": 10,
     "states": { "warning": 20, "critical": 10 },
     "format": "{icon} {capacity}%",

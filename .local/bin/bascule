@@ -28,6 +28,8 @@ case "${1:-}" in
     fi
     sleep 0.2; rafraichir 11 ;;
   anti-veille)
+    # Sans capot (PC fixe), rien ne met le PC en veille tout seul : l'interrupteur ne sert à rien.
+    [[ -d /sys/class/power_supply/BAT0 ]] || { note "Anti-veille" "Inutile sur un PC fixe : il ne se met jamais en veille tout seul"; exit 0; }
     # Plus de veille automatique depuis le 02/12/2026 : l'anti-veille sert à garder le PC
     # allumé même capot fermé (verrou systemd-inhibit sur la veille et le capot).
     # NE PAS arrêter hypridle : il verrouille avant une veille déclenchée par l'utilisateur.

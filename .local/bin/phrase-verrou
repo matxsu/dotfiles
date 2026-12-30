@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # phrase-verrou — phrase animée (effet machine à écrire) pour hyprlock. Créé le 01/12/2026.
-# hyprlock l'appelle toutes les 100 ms (label « text = cmd[update:100] … ») :
+# hyprlock l'appelle toutes les 150 ms (label « text = cmd[update:150] … ») :
 #  - une nouvelle phrase toutes les 9 s, tapée lettre par lettre, curseur qui clignote ;
 #  - l'ordre change à chaque verrouillage (point de départ tiré du PID de hyprlock),
 #    puis les phrases défilent sans répétition jusqu'à avoir toutes été vues.
-# Phrases : ~/.config/hypr/phrases-verrou.txt (une par ligne, # = commentaire, {user} = ton nom).
-# Aperçu dans un terminal : phrase-verrou --demo
+# Format des lignes dans ~/.config/hypr/phrases-verrou.txt :
+#   Citation | Personnage — Film    (le « | ... » est optionnel, # = commentaire, {user} = ton nom).
+# Modes :
+#   phrase-verrou           citation animée (machine à écrire)
+#   phrase-verrou --source  personnage et film de la citation en cours (synchronisé)
+#   phrase-verrou --demo    aperçu dans un terminal
 # Uniquement des fonctions internes de bash (aucun processus lancé) : appel très léger.
 
 # bash ≥ 5.2 : sans ça, « & » dans un remplacement ${x//a/b} vaut le motif trouvé.
@@ -33,12 +37,32 @@ if [[ -r /proc/$PPID/comm ]]; then
   fi
 fi
 
+decouper() {   # $1 = ligne brute -> CITATION et SOURCE
+  local l=$1
+  if [[ $l == *"|"* ]]; then
+    CITATION=${l%%|*}
+    SOURCE=${l#*|}
+    CITATION=${CITATION%"${CITATION##*[![:space:]]}"}
+    SOURCE=${SOURCE#"${SOURCE%%[![:space:]]*}"}
+  else
+    CITATION=$l
+    SOURCE=""
+  fi
+}
+
+echapper() {   # $1 = texte -> REPLY (échappé pour Pango)
+  local s=$1
+  s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}
+  REPLY=$s
+}
+
 afficher() {   # $1 = temps en ms
   local ms=$1 n=${#PHRASES[@]} i el p k curseur
   i=$(( (ms / CYCLE + graine) % n ))
   el=$(( ms % CYCLE ))
-  p=${PHRASES[i]//\{user\}/$USER}
-  p=${p//&/&amp;}; p=${p//</&lt;}; p=${p//>/&gt;}
+  decouper "${PHRASES[i]}"
+  p=${CITATION//\{user\}/$USER}
+  echapper "$p"; p=$REPLY
   k=$(( el / LETTRE ))
   if (( k < ${#p} )); then curseur='▌'
   elif (( (el / 500) % 2 )); then curseur='▌'
@@ -46,17 +70,36 @@ afficher() {   # $1 = temps en ms
   printf '<i>%s%s</i>\n' "${p:0:k}" "$curseur"
 }
 
+afficher_source() {   # $1 = temps en ms
+  local ms=$1 n=${#PHRASES[@]} i
+  i=$(( (ms / CYCLE + graine) % n ))
+  decouper "${PHRASES[i]}"
+  [[ -n $SOURCE ]] || return 0
+  echapper "$SOURCE"
+  printf '<i>— %s</i>\n' "$REPLY"
+}
+
 maintenant() { local t=${EPOCHREALTIME/[.,]/}; echo $(( t / 1000 )); }
 
-if [[ ${1:-} == --demo ]]; then
-  graine=$RANDOM
-  fin=$(( $(maintenant) + 20000 ))
-  while (( $(maintenant) < fin )); do
-    ligne=$(afficher "$(maintenant)"); ligne=${ligne#<i>}; ligne=${ligne%</i>}
-    printf '\r\033[K%s' "$ligne"; sleep 0.05
-  done
-  printf '\n'
-else
-  t=${EPOCHREALTIME/[.,]/}     # microsecondes, sans sous-shell
-  afficher $(( t / 1000 ))
-fi
+case ${1:-} in
+  --source)
+    t=${EPOCHREALTIME/[.,]/}
+    afficher_source $(( t / 1000 ))
+    ;;
+  --demo)
+    graine=$RANDOM
+    fin=$(( $(maintenant) + 20000 ))
+    while (( $(maintenant) < fin )); do
+      now=$(maintenant)
+      ligne=$(afficher "$now"); ligne=${ligne#<i>}; ligne=${ligne%</i>}
+      src=$(afficher_source "$now"); src=${src#<i>}; src=${src%</i>}
+      printf '\r\033[K%s  \033[2m%s\033[0m' "$ligne" "$src"
+      sleep 0.05
+    done
+    printf '\n'
+    ;;
+  *)
+    t=${EPOCHREALTIME/[.,]/}     # microsecondes, sans sous-shell
+    afficher $(( t / 1000 ))
+    ;;
+esac

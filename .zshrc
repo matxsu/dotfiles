@@ -54,3 +54,6 @@ if [[ -o interactive && -z ${ZSH_EXECUTION_STRING:-} && ( -z $TMUX || -n ${FASTF
   fastfetch
 fi
 unset FASTFETCH_ACCUEIL
+
+# opencode
+export PATH=/home/matisu/.opencode/bin:$PATH

@@ -1,23 +1,3 @@
-// Set the overview wallpaper on the backdrop.
-layer-rule {
-  match namespace="^noctalia-overview*"
-  place-within-backdrop true
-
-  }
-
-/* Noctalia: blur everywhere, xray on to avoid stacking/heavy blur */
-layer-rule {
-  match namespace="^noctalia-(background|launcher-overlay|dock)-.*$"
-  background-effect {
-    xray true
-  }
-}
-
-layer-rule {
-  match namespace="^noctalia-backdrop"
-  place-within-backdrop true
-}
-
 // This config is in the KDL format: https://kdl.dev
 // "/-" comments out the following node.
 // Check the wiki for a full description of the configuration:
@@ -261,19 +241,7 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-// 01/12/2026 : Noctalia remplacé par des outils séparés (mako, waybar, swayosd,
-// hypridle, awww…) lancés depuis ./bureau.kdl, inclus en fin de fichier.
-// Retour à Noctalia : décommenter `noctalia --daemon` ci-dessous et les deux
-// Alt+Tab plus bas, puis retirer l'include de bureau.kdl.
-
-// Noctalia ships two implementations: the legacy Quickshell/QML one
-// (noctalia-shell + noctalia-qs packages, launched via `qs -c noctalia-shell`)
-// and the current native rewrite (noctalia-git package, the `noctalia` binary,
-// v5). This machine has both installed but only the native one should run —
-// running the old qs-based shell alongside it causes bus/socket conflicts
-// (e.g. dueling notification daemons). `noctalia msg ...` keybinds below talk
-// to the native daemon started here.
-// spawn-sh-at-startup "noctalia --daemon"   // désactivé le 01/12/2026 (voir bureau.kdl)
+// Démarrages et raccourcis du bureau (mako, waybar, swayosd, hypridle, awww…) : voir ./bureau.kdl.
 // SDDM auto-connecte la session (voir /etc/sddm.conf.d/autologin.conf) ;
 // hyprlock verrouille immédiatement pour servir d'écran de connexion.
 spawn-at-startup "hyprlock"
@@ -386,32 +354,8 @@ window-rule {
 
 binds {
 
-    // Core Noctalia binds
-    Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
-    Mod+S { spawn-sh "noctalia msg panel-toggle control-center"; }
-    Mod+Comma { spawn-sh "noctalia msg settings-toggle"; }
     // Alt+Tab / Alt+Shift+Tab : sélecteur intégré de niri (recent-windows), actif
     // par défaut tant qu'aucun raccourci normal n'occupe ces touches.
-    // Alt+Tab { spawn-sh "noctalia msg window-switcher"; }
-    // Alt+Shift+Tab { spawn-sh "noctalia msg window-switcher"; }
-
-
-
-        // Audio & Brightness
-    XF86AudioRaiseVolume { spawn-sh "noctalia msg volume-up"; }
-    XF86AudioLowerVolume { spawn-sh "noctalia msg volume-down"; }
-    XF86AudioMute { spawn-sh "noctalia msg volume-mute"; }
-    XF86MonBrightnessUp { spawn-sh "noctalia msg brightness-up"; }
-    XF86MonBrightnessDown { spawn-sh "noctalia msg brightness-down"; }
-
-    // Omarchy "Adjustments": precise 1% steps with Alt, min/max with Shift.
-    Alt+XF86AudioRaiseVolume { spawn-sh "noctalia msg volume-up 1"; }
-    Alt+XF86AudioLowerVolume { spawn-sh "noctalia msg volume-down 1"; }
-    Alt+XF86MonBrightnessUp { spawn-sh "noctalia msg brightness-up current 1"; }
-    Alt+XF86MonBrightnessDown { spawn-sh "noctalia msg brightness-down current 1"; }
-    Shift+XF86MonBrightnessUp { spawn-sh "noctalia msg brightness-set current 100"; }
-    Shift+XF86MonBrightnessDown { spawn-sh "noctalia msg brightness-set current 1"; }
-
 
     // Keys consist of modifiers separated by + signs, followed by an XKB key name
     // in the end. To find an XKB name for a particular key, you may use a program
@@ -434,25 +378,15 @@ binds {
     Mod+Alt+Return hotkey-overlay-title="Open a Terminal: tmux" { spawn "kitty" "tmux"; }
     Mod+D hotkey-overlay-title="Run an Application: fuzzel" { spawn "fuzzel"; }
     // Lock screen: hyprlock (works on niri via ext-session-lock-v1).
-    // Config in ~/.config/hypr/hyprlock.conf. Previously: noctalia msg session lock.
+    // Config in ~/.config/hypr/hyprlock.conf.
     Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn "hyprlock"; }
     Mod+Ctrl+L hotkey-overlay-title="Lock the Screen" { spawn "hyprlock"; }
 
-    // Omarchy system controls, mapped to Noctalia panels/actions.
-    Mod+Ctrl+A hotkey-overlay-title="Audio controls" { spawn-sh "noctalia msg panel-toggle control-center audio"; }
-    Mod+Ctrl+B hotkey-overlay-title="Bluetooth controls" { spawn-sh "noctalia msg panel-toggle control-center bluetooth"; }
-    Mod+Ctrl+W hotkey-overlay-title="Wifi controls" { spawn-sh "noctalia msg panel-toggle control-center wifi"; }
     Mod+Ctrl+S hotkey-overlay-title="Share (LocalSend)" { spawn "localsend"; }
     Mod+Ctrl+T hotkey-overlay-title="Activity (btop)" { spawn "kitty" "btop"; }
     // Packages: TUI maison `pkg` (fzf + yay). Chemin absolu car ~/.local/bin
     // n'est pas dans le PATH de session niri.
     Mod+Ctrl+P hotkey-overlay-title="Packages (pkg)" { spawn "kitty" "--class" "pkg-tui" "/home/matisu/.local/bin/pkg"; }
-    // Mod+Ctrl+C is already niri's "center-visible-columns" here (relocated
-    // to Mod+Alt+C below), freeing this key for Omarchy's capture shortcut.
-    Mod+Ctrl+C hotkey-overlay-title="Capture: region screenshot" { spawn-sh "noctalia msg screenshot-region"; }
-    // Super+Escape (system menu) took over the key normally used below for the
-    // keyboard-shortcuts-inhibit escape hatch, which was moved to Mod+Ctrl+Escape.
-    Mod+Escape hotkey-overlay-title="System menu" { spawn-sh "noctalia msg panel-toggle session"; }
 
     // Apps installed on this machine, following Omarchy's Super+Shift+<letter> pattern.
     Mod+Shift+Return hotkey-overlay-title="Browser: Firefox" { spawn "firefox"; }
@@ -466,26 +400,11 @@ binds {
     // Mod+Shift+Alt+A hotkey-overlay-title="AI" { spawn "firefox" "--new-window" "https://claude.ai"; }
 
 
-    // Notifications (Omarchy Super+, family) -> Noctalia notification actions.
-    // Bare Mod+Comma is already Noctalia's settings-toggle above, so "dismiss
-    // latest" moved to Mod+Backspace instead of colliding with it.
-    Mod+Backspace { spawn-sh "noctalia msg notification-clear-active"; }
-    Mod+Shift+Comma { spawn-sh "noctalia msg notification-clear-history"; }
-    Mod+Ctrl+Comma { spawn-sh "noctalia msg notification-dnd-toggle"; }
-    Mod+Alt+Comma { spawn-sh "noctalia msg notification-invoke-latest"; }
-
-    // Toggles (Omarchy Super+Ctrl+<letter> family).
-    // Mod+Ctrl+I is already niri's "move column to workspace up" here, so
-    // caffeine (idle/sleep prevention) moved to Mod+Alt+I instead.
-    Mod+Alt+I hotkey-overlay-title="Toggle idle/sleep prevention" { spawn-sh "noctalia msg caffeine-toggle"; }
-    Mod+Ctrl+N hotkey-overlay-title="Toggle nightlight" { spawn-sh "noctalia msg nightlight-toggle"; }
     Mod+Ctrl+O hotkey-overlay-title="Display layout (wdisplays)" { spawn "wdisplays"; }
     // Monitor mirroring has no niri equivalent yet (niri doesn't support true
     // output mirroring the way Hyprland does) -- Omarchy's Super+Ctrl+Alt+Delete
     // is not bound; use Mod+Shift+M (wl-mirror toggle, above) instead.
 
-    // Clipboard manager, via Noctalia's own clipboard history panel.
-    Mod+Ctrl+V hotkey-overlay-title="Clipboard manager" { spawn-sh "noctalia msg panel-toggle clipboard"; }
     // Note: Omarchy's *global* Super+C/X/V copy-cut-paste override (working the
     // same in terminal and GUI apps) is a GTK/Hyprland-specific trick with no
     // clean niri equivalent -- not ported, to avoid a fragile keystroke-injection hack.
@@ -810,22 +729,12 @@ binds {
     // Powers off the monitors. To turn them back on, do any input like
     // moving the mouse or pressing any other key.
     Mod+Shift+P { power-off-monitors; }
-
-    // Wallpaper controls, via the native Noctalia shell (noctalia-git) rather
-    // than the legacy Quickshell-based wallpaperCarousel plugin, which is no
-    // longer running on this machine (see the spawn-at-startup note above).
-    Mod+Shift+W { spawn-sh "noctalia msg settings-toggle wallpaper"; }
-    Mod+Ctrl+Shift+Right { spawn-sh "noctalia msg wallpaper-next"; }
-    Mod+Ctrl+Shift+Left { spawn-sh "noctalia msg wallpaper-previous"; }
 }
 
-include "./noctalia.kdl"
-
-// Bordures adaptées au thème (après noctalia.kdl pour le surcharger).
-// Régénéré par `niri-theme-border` depuis la palette Noctalia (colors.json).
+// Bordures adaptées au thème (généré par `theme`).
 include "./theme-border.kdl"
 
-// Bureau sans Noctalia (01/12/2026) : démarrages, règles et raccourcis.
+// Outils et raccourcis du bureau (01/12/2026) : démarrages, règles et raccourcis.
 // EN DERNIER : ses raccourcis remplacent ceux définis plus haut (mêmes touches).
 include optional=true "./bureau.kdl"
 
